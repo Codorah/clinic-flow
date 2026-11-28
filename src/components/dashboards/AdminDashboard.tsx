@@ -1,622 +1,445 @@
-import React, { useState, useEffect } from 'react';
-import { useAuth } from '../../store/AuthContext';
-import { 
-  Activity, 
-  Users, 
-  TrendingUp, 
-  DollarSign, 
-  Database, 
-  PieChart, 
-  BarChart3, 
-  Settings,
-  AlertTriangle,
-  RefreshCcw,
-  CheckCircle2,
-  Plus,
-  Shield,
-  Trash2,
-  Key,
-  Sparkles,
-  Package,
-  Check,
-  Scissors
+import React, { useEffect, useState } from 'react';
+import {
+  Users, TrendingUp, TrendingDown, Wallet, Clock, Package, Shield, Trash2, KeyRound, Settings, RefreshCcw, AlertTriangle,
+  Copy, Download, History, Building2, Plus, Check, X, Lock,
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
-import { Button } from '../ui/button';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
+import { useAuth } from '../../store/AuthContext';
+import { useToast } from '../../lib/toast';
+import { Field, SelectField, Btn, EmptyState, Skeleton } from '../ui/field';
+import { Modal } from '../ui/modal';
+import { Panel } from './shared';
+import { ColumnChart } from './ColumnChart';
+import { STATUS_LABELS, TREATMENT_LABELS, dateTime, money } from '../../lib/format';
+
+type Tab = 'analytics' | 'inventory' | 'users' | 'settings' | 'audit' | 'platform';
+
+const ROLE_LABELS: Record<string, string> = {
+  admin: 'Administrateur', reception: 'Réception', nurse: 'Infirmerie', doctor: 'Médecin', lab: 'Laboratoire', radiology: 'Radiologie',
+  surgery: 'Bloc opératoire', pharmacy: 'Pharmacie', accounting: 'Comptabilité', cashier: 'Caisse', hospitalization: 'Hospitalisation',
+};
 
 export const AdminDashboard: React.FC = () => {
-  const { apiFetch, updateHospitalName } = useAuth();
-  const [activeTab, setActiveTab] = useState<'analytics' | 'inventory' | 'users' | 'settings'>('analytics');
-  const [stats, setStats] = useState<any>({
-    totalPatients: 0,
-    totalRevenue: 0,
-    activeTreatments: 0,
-    pendingInvoices: 0,
-    dailyStats: []
-  });
-  const [usersList, setUsersList] = useState<any[]>([]);
-  const [catalogItems, setCatalogItems] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [editingHospitalName, setEditingHospitalName] = useState('');
-
-  // User Form State
-  const [newUsername, setNewUsername] = useState('');
-  const [newPin, setNewPin] = useState('');
-  const [newRole, setNewRole] = useState('reception');
-  const [newEmail, setNewEmail] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-
-  // In-line editing states for catalog items
-  const [editingItemId, setEditingItemId] = useState<string | null>(null);
-  const [editPrice, setEditPrice] = useState('');
-  const [editStock, setEditStock] = useState('');
-  const [editMinStock, setEditMinStock] = useState('');
-
-  const fetchData = async () => {
-    try {
-      const [statsRes, usersRes, hospitalRes, catalogRes] = await Promise.all([
-        apiFetch('/api/stats'),
-        apiFetch('/api/users'),
-        apiFetch('/api/hospital'),
-        apiFetch('/api/catalog'),
-      ]);
-      setStats(await statsRes.json());
-      setUsersList(await usersRes.json());
-      const hospitalData = await hospitalRes.json();
-      setEditingHospitalName(hospitalData.name);
-      setCatalogItems(await catalogRes.json());
-      setLoading(false);
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  useEffect(() => {
-    fetchData();
-  }, []);
-
-  const handleUpdateHospital = async () => {
-    try {
-      await updateHospitalName(editingHospitalName);
-      alert("Établissement mis à jour !");
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const handleAddUser = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      await apiFetch('/api/users', {
-        method: 'POST',
-        body: JSON.stringify({
-          username: newUsername || undefined,
-          email: newEmail || undefined,
-          password: newPassword || undefined,
-          pin: newPin || undefined,
-          role: newRole,
-          displayName: newUsername
-            ? newUsername.charAt(0).toUpperCase() + newUsername.slice(1)
-            : newEmail ? newEmail.split('@')[0] : 'Staff'
-        })
-      });
-      setNewUsername(''); setNewPin(''); setNewEmail(''); setNewPassword('');
-      fetchData();
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const deleteUser = async (id: string, email?: string) => {
-    if (email === 'ceo.codorah@gmail.com') return alert("Impossible de supprimer le compte principal !");
-    try {
-      await apiFetch(`/api/users/${id}`, { method: 'DELETE' });
-      fetchData();
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const handleUpdateStock = async (id: string) => {
-    try {
-      await apiFetch(`/api/catalog/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          price: editPrice ? parseFloat(editPrice) : undefined,
-          stock: editStock ? parseInt(editStock) : undefined,
-          minStock: editMinStock ? parseInt(editMinStock) : undefined
-        })
-      });
-      setEditingItemId(null);
-      fetchData();
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const startEditItem = (item: any) => {
-    setEditingItemId(item.id);
-    setEditPrice(item.price.toString());
-    setEditStock(item.stock.toString());
-    setEditMinStock(item.minStock.toString());
-  };
-
-  if (loading) return <div className="p-12 text-center text-slate-400 italic">Chargement des données administratives...</div>;
-
-  // Compute stats or warnings
-  const lowStockItems = catalogItems.filter(item => item.stock <= item.minStock);
-
+  const { platformAdmin } = useAuth();
+  const [tab, setTab] = useState<Tab>('analytics');
+  const tabs: { id: Tab; label: string }[] = [
+    { id: 'analytics', label: 'Analyses' }, { id: 'inventory', label: 'Stocks & prix' }, { id: 'users', label: 'Personnel' },
+    { id: 'settings', label: 'Paramètres' }, { id: 'audit', label: 'Journal' },
+    ...(platformAdmin ? [{ id: 'platform' as Tab, label: 'Plateforme' }] : []),
+  ];
   return (
-    <div className="space-y-8 pb-12">
-      {/* Header & Tabs */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-3xl font-black text-slate-800 italic uppercase tracking-tighter">Analyses Diagnostiques</h1>
-          <p className="text-slate-500 font-medium">Matrice de Performance Clinique & Stocks</p>
-        </div>
-        <div className="flex bg-slate-100 p-1 rounded-2xl overflow-x-auto max-w-full">
-          {[
-            { id: 'analytics', label: 'Analyses' },
-            { id: 'inventory', label: 'Stocks & Prix' },
-            { id: 'users', label: 'Personnel' },
-            { id: 'settings', label: 'Paramètres' }
-          ].map((tab) => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`px-6 py-2.5 rounded-xl font-bold text-sm transition-all whitespace-nowrap capitalize ${activeTab === tab.id ? 'bg-white text-emerald-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}
-            >
-              {tab.label}
-            </button>
+    <div className="space-y-6 pb-12">
+      <div className="overflow-x-auto">
+        <div role="tablist" aria-label="Administration" className="inline-flex min-w-max rounded-2xl bg-slate-200/60 p-1">
+          {tabs.map(t => (
+            <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={`rounded-xl px-4 py-2.5 text-sm font-semibold ${tab === t.id ? 'bg-white text-emerald-900 shadow-sm' : 'text-slate-700 hover:text-slate-900'}`}>{t.label}</button>
           ))}
         </div>
       </div>
-
-      {activeTab === 'analytics' ? (
-        <>
-          <div className="flex gap-4 justify-end">
-            <Button onClick={fetchData} className="rounded-2xl bg-slate-100 text-slate-600 hover:bg-slate-200 border-none font-bold">
-              <RefreshCcw size={18} />
-            </Button>
-          </div>
-
-          <section className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-            <KPICard label="Revenu Brut" value={`${stats.totalRevenue.toLocaleString()} FCFA`} trend="+14.2%" icon={<DollarSign className="text-emerald-600" />} color="emerald" />
-            <KPICard label="Total Patients" value={stats.totalPatients.toString()} trend="+28" icon={<Users className="text-blue-600" />} color="blue" />
-            <KPICard label="Traitements Actifs" value={stats.activeTreatments.toString()} trend="-2" icon={<Activity className="text-purple-600" />} color="purple" />
-            <KPICard label="En Attente" value={stats.pendingInvoices.toString()} trend="-3" icon={<TrendingUp className="text-amber-600" />} color="amber" isWarning />
-          </section>
-
-          {/* Real-time SVG Curves Section */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-            <div className="bg-white p-8 rounded-[2.5rem] border border-slate-200 shadow-sm space-y-4">
-              <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2"><TrendingUp className="text-emerald-500" /> Courbe des Revenus Hebdomadaires</h3>
-              <SVGLineChart data={stats.dailyStats} dataKey="revenue" color="#10b981" label="Revenus en FCFA" />
-            </div>
-
-            <div className="bg-white p-8 rounded-[2.5rem] border border-slate-200 shadow-sm space-y-4">
-              <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2"><Users className="text-blue-500" /> Fréquentation des Patients (7 jours)</h3>
-              <SVGLineChart data={stats.dailyStats} dataKey="patients" color="#3b82f6" label="Nombre de Patients" />
-            </div>
-          </div>
-
-          {/* Lower Section (Performance, Prevalence & Workstation Checklists) */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-            <motion.div className="lg:col-span-1 bg-white p-8 rounded-[2.5rem] border border-slate-200 shadow-sm">
-              <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2 mb-8"><BarChart3 className="text-emerald-600" /> Performance Services</h3>
-              <div className="space-y-6">
-                <BarItem label="Consultations" progress={85} color="bg-emerald-500" count={124} />
-                <BarItem label="Laboratoire" progress={62} color="bg-blue-500" count={89} />
-                <BarItem label="Pharmacie" progress={92} color="bg-amber-500" count={210} />
-                <BarItem label="Hospitalisation" progress={34} color="bg-purple-500" count={12} />
-              </div>
-            </motion.div>
-
-            {/* Checklist of added items and workstations */}
-            <motion.div className="lg:col-span-1 bg-white p-8 rounded-[2.5rem] border border-slate-200 shadow-sm">
-              <h3 className="text-xl font-bold text-slate-800 flex items-center gap-2 mb-6"><CheckCircle2 className="text-emerald-600" /> Intégration des Postes</h3>
-              <div className="space-y-4">
-                <WorkstationCheckItem label="Réception (Fichiers, Archives)" checked />
-                <WorkstationCheckItem label="Soins Infirmiers (Vitrages, Vitaux)" checked />
-                <WorkstationCheckItem label="Consultation Docteur (Diagnostique)" checked />
-                <WorkstationCheckItem label="Laboratoire & Analyses" checked />
-                <WorkstationCheckItem label="Imagerie & Radiologie" checked />
-                <WorkstationCheckItem label="Bloc Chirurgical (Opérations)" checked />
-                <WorkstationCheckItem label="Pharmacie & Catalogue Médical" checked />
-                <WorkstationCheckItem label="Facturation & Caisse" checked />
-                <WorkstationCheckItem label="Comptabilité Clinique" checked />
-              </div>
-            </motion.div>
-
-            <motion.div className="lg:col-span-1 bg-slate-900 p-8 rounded-[2.5rem] border border-slate-800 shadow-2xl relative overflow-hidden text-white">
-              <div className="relative">
-                <h3 className="text-xl font-bold flex items-center gap-2 mb-8 border-b border-white/10 pb-6"><PieChart className="text-emerald-400" /> Alertes Opérationnelles</h3>
-                <div className="space-y-4">
-                  {lowStockItems.length > 0 && (
-                    <LogItem 
-                      icon={<AlertTriangle className="text-red-400 animate-pulse" />} 
-                      title="Rupture / Alerte Stock" 
-                      desc={`${lowStockItems.length} article(s) sous le seuil minimum !`} 
-                      time="ALERTE" 
-                    />
-                  )}
-                  <LogItem icon={<AlertTriangle className="text-amber-400" />} title="Base de Données" desc="Moteur Prisma optimisé avec succès." time="En direct" />
-                  <LogItem icon={<CheckCircle2 className="text-emerald-400" />} title="Postes Actifs" desc="Tous les terminaux sont en ligne." time="maintenant" />
-                </div>
-              </div>
-            </motion.div>
-          </div>
-        </>
-      ) : activeTab === 'inventory' ? (
-        <div className="bg-white p-8 rounded-[2.5rem] border border-slate-200 shadow-sm space-y-6">
-          <div className="flex justify-between items-center pb-6 border-b border-slate-100">
-            <div>
-              <h3 className="text-2xl font-black text-slate-800 flex items-center gap-3">
-                <Package className="text-emerald-600" /> Gestion des Stocks & Tarifs
-              </h3>
-              <p className="text-sm text-slate-400 font-medium">Consulter et modifier les quantités de médicaments, analyses et services de la clinique.</p>
-            </div>
-            {lowStockItems.length > 0 && (
-              <span className="px-4 py-2 bg-red-50 border border-red-200 text-red-700 rounded-2xl font-bold text-xs animate-bounce">
-                ⚠️ {lowStockItems.length} Articles en alerte stock
-              </span>
-            )}
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-100 text-slate-400 text-xs uppercase font-black tracking-wider">
-                  <th className="py-4">Nom de l'Article</th>
-                  <th className="py-4">Catégorie</th>
-                  <th className="py-4">Prix (FCFA)</th>
-                  <th className="py-4">Stock Actuel</th>
-                  <th className="py-4">Seuil Minimum</th>
-                  <th className="py-4 text-center">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-50">
-                {catalogItems.map(item => {
-                  const isEditing = editingItemId === item.id;
-                  const isLowStock = item.stock <= item.minStock;
-                  return (
-                    <tr key={item.id} className={`hover:bg-slate-50/50 transition-colors ${isLowStock ? 'bg-red-50/10' : ''}`}>
-                      <td className="py-4 font-bold text-slate-800">
-                        {item.name}
-                        {isLowStock && (
-                          <span className="ml-2 text-[9px] bg-red-100 text-red-700 px-2 py-0.5 rounded font-black uppercase">
-                            Faible
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-4 text-xs font-bold uppercase text-slate-400">{item.category || 'Général'}</td>
-                      <td className="py-4 font-black">
-                        {isEditing ? (
-                          <Input 
-                            type="number" 
-                            value={editPrice} 
-                            onChange={e => setEditPrice(e.target.value)} 
-                            className="w-24 h-9 text-sm"
-                          />
-                        ) : (
-                          `${item.price.toLocaleString()} FCFA`
-                        )}
-                      </td>
-                      <td className="py-4 font-medium">
-                        {isEditing ? (
-                          <Input 
-                            type="number" 
-                            value={editStock} 
-                            onChange={e => setEditStock(e.target.value)} 
-                            className="w-20 h-9 text-sm"
-                          />
-                        ) : (
-                          item.stock
-                        )}
-                      </td>
-                      <td className="py-4 text-slate-500">
-                        {isEditing ? (
-                          <Input 
-                            type="number" 
-                            value={editMinStock} 
-                            onChange={e => setEditMinStock(e.target.value)} 
-                            className="w-20 h-9 text-sm"
-                          />
-                        ) : (
-                          item.minStock
-                        )}
-                      </td>
-                      <td className="py-4 text-center">
-                        {isEditing ? (
-                          <div className="flex justify-center gap-2">
-                            <Button 
-                              onClick={() => handleUpdateStock(item.id)} 
-                              className="size-9 bg-emerald-600 text-white rounded-lg flex items-center justify-center p-0"
-                            >
-                              <Check size={16} />
-                            </Button>
-                            <Button 
-                              onClick={() => setEditingItemId(null)} 
-                              variant="outline" 
-                              className="size-9 rounded-lg flex items-center justify-center p-0"
-                            >
-                              X
-                            </Button>
-                          </div>
-                        ) : (
-                          <Button 
-                            onClick={() => startEditItem(item)} 
-                            variant="outline" 
-                            className="h-9 px-3 rounded-lg text-xs font-bold"
-                          >
-                            Modifier
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : activeTab === 'users' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          <div className="lg:col-span-1">
-            <div className="bg-white p-8 rounded-3xl border border-slate-200 shadow-sm">
-              <h3 className="text-xl font-bold mb-8 flex items-center gap-2"><Shield className="text-emerald-600" /> Ajouter du Personnel</h3>
-              <form onSubmit={handleAddUser} className="space-y-6">
-                <div className="space-y-1">
-                  <Label>Rôle</Label>
-                  <select value={newRole} onChange={e => setNewRole(e.target.value)} className="w-full h-12 rounded-xl border border-slate-200 bg-slate-50 px-4">
-                    <option value="admin">Administrateur Global</option>
-                    <option value="reception">Réception</option>
-                    <option value="nurse">Infirmier(e)</option>
-                    <option value="doctor">Docteur</option>
-                    <option value="lab">Laboratoire</option>
-                    <option value="radiology">Radiologie</option>
-                    <option value="surgery">Bloc Chirurgical</option>
-                    <option value="pharmacy">Pharmacie</option>
-                    <option value="accounting">Comptabilité</option>
-                    <option value="cashier">Caissier</option>
-                    <option value="hospitalization">Hospitalisation</option>
-                  </select>
-                </div>
-                {newRole === 'admin' ? (
-                  <>
-                    <div className="space-y-1"><Label>E-mail</Label><Input value={newEmail} onChange={e => setNewEmail(e.target.value)} type="email" placeholder="admin@grace.com" className="rounded-xl h-12" required /></div>
-                    <div className="space-y-1"><Label>Mot de passe</Label><Input value={newPassword} onChange={e => setNewPassword(e.target.value)} type="password" placeholder="••••••••" className="rounded-xl h-12" required /></div>
-                  </>
-                ) : (
-                  <>
-                    <div className="space-y-1"><Label>Nom d'utilisateur</Label><Input value={newUsername} onChange={e => setNewUsername(e.target.value)} placeholder="dr_smith" className="rounded-xl h-12" required /></div>
-                    <div className="space-y-1"><Label>Code PIN (4 chiffres)</Label><Input value={newPin} onChange={e => setNewPin(e.target.value)} maxLength={4} placeholder="1234" className="rounded-xl h-12" required /></div>
-                  </>
-                )}
-                <Button className="w-full h-14 bg-emerald-600 hover:bg-emerald-700 rounded-xl font-bold shadow-lg">Activer le Compte</Button>
-              </form>
-            </div>
-          </div>
-          <div className="lg:col-span-2">
-            <div className="bg-white p-8 rounded-3xl border border-slate-200 shadow-sm">
-              <div className="flex justify-between mb-8"><h3 className="text-xl font-bold">Annuaire Clinique</h3><span className="text-[10px] bg-slate-100 px-3 py-1 rounded-full font-black uppercase text-slate-500">{usersList.length} Profils Actifs</span></div>
-              <div className="space-y-4">
-                {usersList.map((usr) => (
-                  <div key={usr.id} className="flex items-center justify-between p-4 bg-slate-50 rounded-2xl border border-slate-100 group">
-                    <div className="flex items-center gap-4">
-                      <div className="size-12 rounded-xl bg-emerald-100 flex items-center justify-center text-emerald-700 font-black">{usr.role?.[0]?.toUpperCase()}</div>
-                      <div>
-                        <h4 className="font-bold text-slate-800">{usr.displayName || usr.username}</h4>
-                        <span className="text-[10px] font-black uppercase bg-white px-2 py-0.5 rounded border border-slate-200 text-slate-500">{usr.role}</span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-4">
-                      <div className="text-right">
-                        <div className="flex items-center gap-1 text-slate-400 text-[10px] font-bold"><Key size={8} /> PIN: {usr.pin || 'Chiffré'}</div>
-                      </div>
-                      <button onClick={() => deleteUser(usr.id, usr.email)} className="size-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-400 hover:text-red-600 transition-all opacity-0 group-hover:opacity-100"><Trash2 size={18} /></button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div className="max-w-2xl mx-auto bg-white p-12 rounded-[3rem] border border-slate-200 shadow-sm">
-          <h3 className="text-3xl font-black mb-8 flex items-center gap-4"><Settings className="text-emerald-600" /> Profil de l'Hôpital</h3>
-          <div className="space-y-8">
-            <div className="space-y-4">
-              <Label className="text-lg font-bold">Nom de l'Établissement</Label>
-              <Input value={editingHospitalName} onChange={e => setEditingHospitalName(e.target.value)} className="h-16 rounded-2xl border-2 text-xl font-bold px-6" />
-            </div>
-            <Button onClick={handleUpdateHospital} className="w-full h-16 bg-emerald-600 rounded-2xl font-black text-lg">Mettre à Jour</Button>
-          </div>
-        </div>
-      )}
+      {tab === 'analytics' && <Analytics />}
+      {tab === 'inventory' && <Inventory />}
+      {tab === 'users' && <Staff />}
+      {tab === 'settings' && <ClinicSettings />}
+      {tab === 'audit' && <AuditLog />}
+      {tab === 'platform' && <Platform />}
     </div>
   );
 };
 
-function KPICard({ label, value, trend, icon, color, isWarning = false }: any) {
+// ---------------------------------------------------------------------------
+
+function Trend({ value }: { value: number }) {
+  const up = value >= 0;
   return (
-    <div className={`p-6 rounded-[2rem] border transition-all ${isWarning ? 'bg-amber-50 border-amber-200' : 'bg-white border-slate-200'}`}>
-      <div className="flex items-center justify-between mb-4"><div className={`size-12 rounded-2xl flex items-center justify-center bg-emerald-50`}>{icon}</div><span className="text-[10px] font-black uppercase text-emerald-700">{trend}</span></div>
-      <div><h4 className="text-slate-400 text-[10px] font-black uppercase tracking-widest">{label}</h4><p className="text-3xl font-black text-slate-800">{value}</p></div>
-    </div>
+    <span className={`inline-flex items-center gap-1 text-sm font-semibold ${up ? 'text-emerald-800' : 'text-red-700'}`}>
+      {up ? <TrendingUp size={15} aria-hidden /> : <TrendingDown size={15} aria-hidden />}{up ? '+' : ''}{value} % <span className="font-normal text-slate-600">vs 7 j précédents</span>
+    </span>
   );
 }
 
-function BarItem({ label, progress, color, count }: any) {
-  return (
-    <div className="space-y-2">
-      <div className="flex justify-between text-sm font-bold"><span className="text-slate-600">{label}</span><span className="text-slate-400">{count} Units</span></div>
-      <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden"><motion.div initial={{ width: 0 }} animate={{ width: `${progress}%` }} className={`h-full ${color}`} /></div>
-    </div>
-  );
-}
+function Analytics() {
+  const { api, clinic } = useAuth();
+  const currency = clinic?.currency ?? 'FCFA';
+  const [s, setS] = useState<any>(null);
+  const [err, setErr] = useState('');
+  const load = () => { setErr(''); api('/api/stats').then(setS).catch(e => setErr(e.message)); };
+  useEffect(load, []);
 
-function LogItem({ icon, title, desc, time }: any) {
+  if (err) return <EmptyState icon={<AlertTriangle size={36} />} title="Statistiques indisponibles" text={err} />;
+  if (!s) return <div className="grid gap-4 md:grid-cols-4">{[0, 1, 2, 3].map(i => <Skeleton key={i} className="h-28" />)}<Skeleton className="h-72 md:col-span-2" /><Skeleton className="h-72 md:col-span-2" /></div>;
+
+  const services = Object.entries(s.byTreatment30 as Record<string, number>).sort((a, b) => b[1] - a[1]);
+  const svcMax = Math.max(1, ...services.map(x => x[1]));
+  const queues = Object.entries(s.byStatus as Record<string, number>).filter(([k]) => !['DISCHARGED', 'ARCHIVED', 'NONE'].includes(k));
+
   return (
-    <div className="flex gap-4 p-3 hover:bg-white/5 rounded-xl border border-transparent hover:border-white/10 transition-all">
-      <div className="mt-1">{icon}</div>
-      <div className="flex-1">
-        <div className="flex justify-between"><h5 className="font-bold text-sm">{title}</h5><span className="text-[10px] text-white/30">{time}</span></div>
-        <p className="text-xs text-white/50">{desc}</p>
+    <div className="space-y-6">
+      <div className="flex items-center justify-between">
+        <h2 className="text-xl font-bold">Vue d'ensemble</h2>
+        <Btn variant="ghost" onClick={load} aria-label="Actualiser les statistiques"><RefreshCcw size={16} aria-hidden /> Actualiser</Btn>
       </div>
-    </div>
-  );
-}
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-label="Indicateurs clés">
+        <Kpi label="Recettes (7 jours)" value={money(s.revenue7, currency)} extra={<Trend value={s.revenueTrend} />} icon={<Wallet size={20} />} />
+        <Kpi label="Nouveaux patients (7 jours)" value={s.patients7} extra={<Trend value={s.patientsTrend} />} icon={<Users size={20} />} />
+        <Kpi label="Patients en cours de parcours" value={s.activePatients} extra={<span className="text-sm text-slate-600">{s.totalPatients} dossiers au total</span>} icon={<Clock size={20} />} />
+        <Kpi label="Encours à encaisser" value={money(s.pendingAmount, currency)} extra={<span className="text-sm text-slate-600">{s.pendingInvoices} facture(s) en attente</span>} icon={<AlertTriangle size={20} />} warn={s.pendingInvoices > 0} />
+      </section>
 
-function WorkstationCheckItem({ label, checked }: { label: string, checked?: boolean }) {
-  return (
-    <div className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl border border-slate-100">
-      <div className={`size-5 rounded-full flex items-center justify-center ${checked ? 'bg-emerald-100 text-emerald-600' : 'bg-slate-200 text-slate-400'}`}>
-        <Check size={12} />
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Panel>
+          <h3 className="font-bold">Recettes encaissées par jour</h3>
+          <p className="mb-6 text-sm text-slate-600">7 derniers jours, en {currency}</p>
+          <ColumnChart data={s.dailyStats.map((d: any) => ({ day: d.day, key: d.key, value: d.revenue }))} color="#047857" format={n => money(n, currency)} title="Recettes par jour" unitLabel={`Recettes (${currency})`} />
+        </Panel>
+        <Panel>
+          <h3 className="font-bold">Nouveaux patients par jour</h3>
+          <p className="mb-6 text-sm text-slate-600">7 derniers jours</p>
+          <ColumnChart data={s.dailyStats.map((d: any) => ({ day: d.day, key: d.key, value: d.patients }))} color="#0284c7" format={n => `${n} patient${n > 1 ? 's' : ''}`} title="Patients par jour" unitLabel="Patients" />
+        </Panel>
       </div>
-      <span className="text-xs font-bold text-slate-700">{label}</span>
-    </div>
-  );
-}
 
-function SVGLineChart({ data, dataKey, color, label }: { data: any[], dataKey: string, color: string, label: string }) {
-  if (!data || data.length === 0) return <div className="h-48 flex items-center justify-center text-slate-400">Aucune donnée historique</div>;
-
-  const width = 500;
-  const height = 150;
-  const padding = 25;
-
-  const maxVal = Math.max(...data.map(d => d[dataKey]), 1);
-
-  // Generate points
-  const points = data.map((d, i) => {
-    const x = padding + (i / (data.length - 1)) * (width - padding * 2);
-    const y = height - padding - (d[dataKey] / maxVal) * (height - padding * 2);
-    return { x, y, val: d[dataKey], label: d.day };
-  });
-
-  // Generate SVG path string (curved line using cubic bezier)
-  const pathD = points.reduce((acc, p, i) => {
-    if (i === 0) return `M ${p.x} ${p.y}`;
-    const prev = points[i - 1];
-    const cpX1 = prev.x + (p.x - prev.x) / 2;
-    const cpY1 = prev.y;
-    const cpX2 = prev.x + (p.x - prev.x) / 2;
-    const cpY2 = p.y;
-    return `${acc} C ${cpX1} ${cpY1}, ${cpX2} ${cpY2}, ${p.x} ${p.y}`;
-  }, '');
-
-  // Path for the closed area under the curve
-  const areaD = points.length > 0 
-    ? `${pathD} L ${points[points.length - 1].x} ${height - padding} L ${points[0].x} ${height - padding} Z` 
-    : '';
-
-  return (
-    <div className="space-y-2">
-      <div className="flex justify-between items-center">
-        <h4 className="text-xs font-black uppercase tracking-wider text-slate-400">{label}</h4>
-        <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2.5 py-0.5 rounded-full">
-          Max: {dataKey === 'revenue' ? `${maxVal.toLocaleString()} FCFA` : `${maxVal} Patients`}
-        </span>
-      </div>
-      <div className="relative bg-slate-50/50 p-4 rounded-2xl border border-slate-100">
-        <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-auto overflow-visible">
-          <defs>
-            <linearGradient id={`gradient-${dataKey}`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={color} stopOpacity="0.3" />
-              <stop offset="100%" stopColor={color} stopOpacity="0.0" />
-            </linearGradient>
-          </defs>
-
-          {/* Grid lines */}
-          {[0, 0.25, 0.5, 0.75, 1].map((ratio, index) => {
-            const y = padding + ratio * (height - padding * 2);
-            return (
-              <line
-                key={index}
-                x1={padding}
-                y1={y}
-                x2={width - padding}
-                y2={y}
-                stroke="#e2e8f0"
-                strokeDasharray="4"
-                strokeWidth="1"
-              />
-            );
-          })}
-
-          {/* Area Under Curve */}
-          {areaD && <path d={areaD} fill={`url(#gradient-${dataKey})`} />}
-
-          {/* The Curve Line */}
-          {pathD && (
-            <motion.path
-              d={pathD}
-              fill="none"
-              stroke={color}
-              strokeWidth="3"
-              strokeLinecap="round"
-              initial={{ pathLength: 0 }}
-              animate={{ pathLength: 1 }}
-              transition={{ duration: 1.2, ease: "easeOut" }}
-            />
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Panel>
+          <h3 className="font-bold">Activité par service</h3>
+          <p className="mb-6 text-sm text-slate-600">Actes enregistrés sur 30 jours</p>
+          {services.length === 0 ? <p className="text-sm text-slate-600">Aucune activité enregistrée sur la période.</p> : (
+            <ul className="space-y-3">
+              {services.map(([k, v]) => (
+                <li key={k} className="grid grid-cols-[minmax(120px,180px)_1fr_auto] items-center gap-3 text-sm">
+                  <span className="truncate text-slate-800">{TREATMENT_LABELS[k] ?? k}</span>
+                  <span className="h-5" aria-hidden><span className="block h-full rounded-r-[4px] bg-emerald-700" style={{ width: `${(v / svcMax) * 100}%`, minWidth: 3 }} /></span>
+                  <span className="font-semibold tabular-nums text-slate-900">{v}</span>
+                </li>
+              ))}
+            </ul>
           )}
-
-          {/* Data Points */}
-          {points.map((p, i) => (
-            <g key={i} className="group/point">
-              <circle
-                cx={p.x}
-                cy={p.y}
-                r="4"
-                fill="#ffffff"
-                stroke={color}
-                strokeWidth="2.5"
-                className="transition-all duration-200 cursor-pointer hover:r-6"
-              />
-              {/* Tooltip on hover */}
-              <g className="opacity-0 group-hover/point:opacity-100 transition-opacity duration-200">
-                <rect
-                  x={p.x - 30}
-                  y={p.y - 30}
-                  width="60"
-                  height="20"
-                  rx="5"
-                  fill="#1e293b"
-                />
-                <text
-                  x={p.x}
-                  y={p.y - 17}
-                  fill="#ffffff"
-                  fontSize="8"
-                  fontWeight="bold"
-                  textAnchor="middle"
-                >
-                  {dataKey === 'revenue' ? `${p.val / 1000}k` : p.val}
-                </text>
-              </g>
-            </g>
-          ))}
-
-          {/* X Axis Labels */}
-          {points.map((p, i) => (
-            <text
-              key={i}
-              x={p.x}
-              y={height - 2}
-              fill="#94a3b8"
-              fontSize="8"
-              fontWeight="bold"
-              textAnchor="middle"
-            >
-              {p.label}
-            </text>
-          ))}
-        </svg>
+        </Panel>
+        <Panel>
+          <h3 className="font-bold">Files d'attente en ce moment</h3>
+          <p className="mb-6 text-sm text-slate-600">Nombre de patients par poste</p>
+          {queues.length === 0 ? <p className="text-sm text-slate-600">Aucun patient en cours de parcours.</p> : (
+            <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {queues.map(([k, v]) => <div key={k} className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-200"><dt className="text-xs text-slate-600">{STATUS_LABELS[k] ?? k}</dt><dd className="text-xl font-bold tabular-nums">{v}</dd></div>)}
+            </dl>
+          )}
+          {s.lowStock > 0 && <p className="mt-5 flex items-center gap-2 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-900 ring-1 ring-red-200"><AlertTriangle size={16} aria-hidden /> {s.lowStock} article(s) sous le seuil de stock</p>}
+        </Panel>
       </div>
     </div>
+  );
+}
+
+function Kpi({ label, value, extra, icon, warn }: { label: string; value: React.ReactNode; extra: React.ReactNode; icon: React.ReactNode; warn?: boolean }) {
+  return (
+    <div className={`rounded-2xl border p-5 ${warn ? 'border-amber-200 bg-amber-50/60' : 'border-slate-200 bg-white'}`}>
+      <div className="mb-3 flex items-center justify-between"><p className="text-sm font-medium text-slate-600">{label}</p><span className="text-slate-400" aria-hidden>{icon}</span></div>
+      <p className="text-2xl font-bold tabular-nums text-slate-900">{value}</p>
+      <div className="mt-1">{extra}</div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+const CATEGORIES = ['consultation', 'laboratoire', 'radiologie', 'pharmacie', 'soins', 'chirurgie', 'hospitalisation'];
+
+function Inventory() {
+  const { api, clinic } = useAuth();
+  const { notify } = useToast();
+  const currency = clinic?.currency ?? 'FCFA';
+  const [items, setItems] = useState<any[] | null>(null);
+  const [edit, setEdit] = useState<{ id: string; price: string; stock: string; minStock: string } | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [newItem, setNewItem] = useState({ name: '', category: 'pharmacie', price: '', stock: '0', minStock: '10' });
+  const [filter, setFilter] = useState('');
+  const load = () => api('/api/catalog').then(setItems).catch(e => notify(e.message, 'error'));
+  useEffect(() => { load(); }, []);
+
+  const save = async () => {
+    if (!edit) return;
+    try { await api(`/api/catalog/${edit.id}`, { method: 'PUT', json: edit }); setEdit(null); notify('Article mis à jour', 'success'); load(); }
+    catch (e: any) { notify(e.message, 'error'); }
+  };
+  const create = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try { await api('/api/catalog', { json: newItem }); setAdding(false); setNewItem({ name: '', category: 'pharmacie', price: '', stock: '0', minStock: '10' }); notify('Article ajouté', 'success'); load(); }
+    catch (err: any) { notify(err.message, 'error'); }
+  };
+  const remove = async (it: any) => {
+    if (!window.confirm(`Supprimer « ${it.name} » du catalogue ?`)) return;
+    try { await api(`/api/catalog/${it.id}`, { method: 'DELETE' }); load(); } catch (e: any) { notify(e.message, 'error'); }
+  };
+
+  if (!items) return <Skeleton className="h-96" />;
+  const low = items.filter(i => i.stock <= i.minStock && i.minStock > 0);
+  const shown = items.filter(i => !filter || i.category === filter);
+  const cell = 'h-9 w-24 rounded-lg border border-slate-300 px-2 text-sm focus:border-emerald-600 focus:outline-none';
+
+  return (
+    <Panel>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="flex items-center gap-2 text-xl font-bold"><Package size={22} className="text-emerald-700" aria-hidden /> Catalogue, tarifs et stocks</h2>
+          <p className="text-sm text-slate-600">{items.length} articles{low.length ? ` · ${low.length} sous le seuil` : ''}</p>
+        </div>
+        <div className="flex flex-wrap items-end gap-2">
+          <SelectField label="Catégorie" value={filter} onChange={e => setFilter(e.target.value)} className="w-44"><option value="">Toutes</option>{CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}</SelectField>
+          <Btn onClick={() => setAdding(true)}><Plus size={16} aria-hidden /> Ajouter</Btn>
+        </div>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[720px] text-left text-sm">
+          <caption className="sr-only">Catalogue des articles et services</caption>
+          <thead><tr className="border-b border-slate-200 text-slate-600"><th scope="col" className="py-3 font-semibold">Article</th><th scope="col" className="py-3 font-semibold">Catégorie</th><th scope="col" className="py-3 font-semibold">Prix ({currency})</th><th scope="col" className="py-3 font-semibold">Stock</th><th scope="col" className="py-3 font-semibold">Seuil</th><th scope="col" className="py-3 text-right font-semibold">Actions</th></tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {shown.map(it => {
+              const e = edit?.id === it.id;
+              const isLow = it.stock <= it.minStock && it.minStock > 0;
+              return (
+                <tr key={it.id} className={isLow ? 'bg-red-50/40' : ''}>
+                  <td className="py-3 font-semibold text-slate-900">{it.name}{isLow && <span className="ml-2 rounded bg-red-100 px-1.5 py-0.5 text-xs font-semibold text-red-800">Stock bas</span>}</td>
+                  <td className="py-3 text-slate-700">{it.category}</td>
+                  <td className="py-3">{e ? <input aria-label="Prix" className={cell} type="number" min={0} value={edit.price} onChange={x => setEdit({ ...edit!, price: x.target.value })} /> : money(it.price, '')}</td>
+                  <td className="py-3">{e ? <input aria-label="Stock" className={cell} type="number" min={0} value={edit.stock} onChange={x => setEdit({ ...edit!, stock: x.target.value })} /> : it.stock}</td>
+                  <td className="py-3">{e ? <input aria-label="Seuil minimum" className={cell} type="number" min={0} value={edit.minStock} onChange={x => setEdit({ ...edit!, minStock: x.target.value })} /> : it.minStock}</td>
+                  <td className="py-3 text-right">
+                    {e ? (
+                      <span className="inline-flex gap-1"><Btn size="sm" onClick={save} aria-label="Enregistrer"><Check size={16} aria-hidden /></Btn><Btn size="sm" variant="secondary" onClick={() => setEdit(null)} aria-label="Annuler"><X size={16} aria-hidden /></Btn></span>
+                    ) : (
+                      <span className="inline-flex gap-1">
+                        <Btn size="sm" variant="secondary" onClick={() => setEdit({ id: it.id, price: String(it.price), stock: String(it.stock), minStock: String(it.minStock) })}>Modifier</Btn>
+                        <Btn size="sm" variant="ghost" onClick={() => remove(it)} aria-label={`Supprimer ${it.name}`}><Trash2 size={15} aria-hidden /></Btn>
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <Modal open={adding} onClose={() => setAdding(false)} title="Nouvel article">
+        <form onSubmit={create} className="grid gap-4 sm:grid-cols-2">
+          <Field className="sm:col-span-2" label="Nom" required value={newItem.name} onChange={e => setNewItem({ ...newItem, name: e.target.value })} />
+          <SelectField label="Catégorie" value={newItem.category} onChange={e => setNewItem({ ...newItem, category: e.target.value })}>{CATEGORIES.map(c => <option key={c}>{c}</option>)}</SelectField>
+          <Field label={`Prix (${currency})`} type="number" min={0} required value={newItem.price} onChange={e => setNewItem({ ...newItem, price: e.target.value })} />
+          <Field label="Stock initial" type="number" min={0} value={newItem.stock} onChange={e => setNewItem({ ...newItem, stock: e.target.value })} />
+          <Field label="Seuil d'alerte" type="number" min={0} value={newItem.minStock} onChange={e => setNewItem({ ...newItem, minStock: e.target.value })} hint="0 = pas de suivi de stock (prestation)" />
+          <Btn type="submit" size="lg" className="sm:col-span-2">Ajouter au catalogue</Btn>
+        </form>
+      </Modal>
+    </Panel>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function Staff() {
+  const { api, user } = useAuth();
+  const { notify } = useToast();
+  const [list, setList] = useState<any[] | null>(null);
+  const [f, setF] = useState({ role: 'doctor', displayName: '', username: '', pin: '', email: '', password: '' });
+  const [revealed, setRevealed] = useState<{ name: string; pin: string } | null>(null);
+  const load = () => api('/api/users').then(setList).catch(e => notify(e.message, 'error'));
+  useEffect(() => { load(); }, []);
+
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const u = await api<any>('/api/users', { json: f });
+      if (u.pin) setRevealed({ name: u.displayName, pin: u.pin });
+      else notify('Administrateur ajouté', 'success');
+      setF({ role: f.role, displayName: '', username: '', pin: '', email: '', password: '' });
+      load();
+    } catch (err: any) { notify(err.message, 'error'); }
+  };
+  const resetPin = async (u: any) => {
+    if (!window.confirm(`Générer un nouveau PIN pour « ${u.displayName} » ? L'ancien cessera de fonctionner.`)) return;
+    try { const r = await api<any>(`/api/users/${u.id}/reset-pin`, { method: 'POST', json: {} }); setRevealed({ name: u.displayName, pin: r.pin }); load(); }
+    catch (e: any) { notify(e.message, 'error'); }
+  };
+  const del = async (u: any) => {
+    if (!window.confirm(`Supprimer le compte « ${u.displayName || u.email} » ?`)) return;
+    try { await api(`/api/users/${u.id}`, { method: 'DELETE' }); notify('Compte supprimé', 'success'); load(); }
+    catch (e: any) { notify(e.message, 'error'); }
+  };
+
+  return (
+    <div className="grid gap-6 lg:grid-cols-[1fr_2fr]">
+      <Panel>
+        <h2 className="mb-6 flex items-center gap-2 text-lg font-bold"><Shield size={20} className="text-emerald-700" aria-hidden /> Ajouter un compte</h2>
+        <form onSubmit={add} className="space-y-4">
+          <SelectField label="Rôle" value={f.role} onChange={e => setF({ ...f, role: e.target.value })}>
+            {Object.entries(ROLE_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </SelectField>
+          <Field label="Nom affiché" value={f.displayName} onChange={e => setF({ ...f, displayName: e.target.value })} placeholder={f.role === 'admin' ? 'Directeur adjoint' : 'Dr Mensah'} />
+          {f.role === 'admin' ? (
+            <>
+              <Field label="E-mail" type="email" required value={f.email} onChange={e => setF({ ...f, email: e.target.value })} />
+              <Field label="Mot de passe" type="password" required value={f.password} onChange={e => setF({ ...f, password: e.target.value })} hint="8 caractères minimum" autoComplete="new-password" />
+            </>
+          ) : (
+            <>
+              <Field label="Identifiant du poste" required value={f.username} onChange={e => setF({ ...f, username: e.target.value })} placeholder="doctor2" hint="Lettres, chiffres, point ou tiret. Le poste se connecte avec cet identifiant." />
+              <Field label="Code PIN (4 chiffres)" inputMode="numeric" maxLength={4} pattern="\d{4}" value={f.pin} onChange={e => setF({ ...f, pin: e.target.value.replace(/\D/g, '') })} hint="Laissez vide pour un PIN aléatoire" />
+            </>
+          )}
+          <Btn type="submit" size="lg" className="w-full">Créer le compte</Btn>
+        </form>
+        <p className="mt-4 text-sm text-slate-600">Les postes standards (reception, doctor, nurse…) apparaissent comme tuiles à la connexion. Les identifiants supplémentaires partagent l'écran du rôle choisi.</p>
+      </Panel>
+      <Panel>
+        <h2 className="mb-6 text-lg font-bold">Comptes de la clinique {list && <span className="font-normal text-slate-600">({list.length})</span>}</h2>
+        {!list ? <Skeleton className="h-64" /> : (
+          <ul className="space-y-2">
+            {list.map(u => (
+              <li key={u.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200">
+                <div className="min-w-0">
+                  <p className="font-semibold text-slate-900">{u.displayName || u.username || u.email}{u.id === user?.id && <span className="ml-2 text-xs font-normal text-slate-600">(vous)</span>}</p>
+                  <p className="text-sm text-slate-600">{ROLE_LABELS[u.role] ?? u.role} · {u.email || u.username}{u.lastLoginAt ? ` · dernière connexion ${dateTime(u.lastLoginAt)}` : ' · jamais connecté'}</p>
+                  {u.locked && <p className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-red-800"><Lock size={12} aria-hidden /> Verrouillé après plusieurs PIN erronés</p>}
+                </div>
+                <div className="flex gap-1">
+                  {u.role !== 'admin' && <Btn size="sm" variant="secondary" onClick={() => resetPin(u)}><KeyRound size={15} aria-hidden /> Nouveau PIN</Btn>}
+                  {u.id !== user?.id && <Btn size="sm" variant="ghost" onClick={() => del(u)} aria-label={`Supprimer ${u.displayName || u.email}`}><Trash2 size={15} aria-hidden /></Btn>}
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
+      <Modal open={!!revealed} onClose={() => setRevealed(null)} title="Nouveau code PIN" size="sm">
+        <p className="text-slate-700">PIN du poste <strong>{revealed?.name}</strong> :</p>
+        <p className="my-6 text-center font-mono text-5xl font-bold tracking-[0.4em] text-slate-900">{revealed?.pin}</p>
+        <p className="text-sm text-slate-600">Notez-le maintenant : il ne sera plus affiché.</p>
+        <Btn className="mt-6 w-full" onClick={() => setRevealed(null)}>J'ai noté le code</Btn>
+      </Modal>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function ClinicSettings() {
+  const { clinic, updateClinic, apiFetch } = useAuth();
+  const { notify } = useToast();
+  const [f, setF] = useState({ name: clinic?.name ?? '', city: clinic?.city ?? '', country: clinic?.country ?? '', phone: clinic?.phone ?? '', email: clinic?.email ?? '', currency: clinic?.currency ?? 'FCFA', bedCount: String(clinic?.bedCount ?? 20) });
+  const [busy, setBusy] = useState(false);
+  const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF(s => ({ ...s, [k]: e.target.value }));
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try { await updateClinic({ ...f, bedCount: Number(f.bedCount) } as any); notify('Paramètres enregistrés', 'success'); }
+    catch (err: any) { notify(err.message, 'error'); }
+    finally { setBusy(false); }
+  };
+  const exportData = async () => {
+    try {
+      const r = await apiFetch('/api/export');
+      if (!r.ok) throw new Error('Export impossible');
+      const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(await r.blob()), download: `clinicflow-${clinic?.slug}-${new Date().toISOString().slice(0, 10)}.json` });
+      a.click(); URL.revokeObjectURL(a.href);
+    } catch (e: any) { notify(e.message, 'error'); }
+  };
+
+  return (
+    <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
+      <Panel>
+        <h2 className="mb-6 flex items-center gap-2 text-lg font-bold"><Settings size={20} className="text-emerald-700" aria-hidden /> Profil de l'établissement</h2>
+        <form onSubmit={save} className="grid gap-4 sm:grid-cols-2">
+          <Field className="sm:col-span-2" label="Nom de l'établissement" required value={f.name} onChange={set('name')} />
+          <Field label="Ville" value={f.city} onChange={set('city')} />
+          <Field label="Pays" value={f.country} onChange={set('country')} />
+          <Field label="Téléphone" type="tel" value={f.phone} onChange={set('phone')} hint="Affiché sur les reçus" />
+          <Field label="E-mail de contact" type="email" value={f.email} onChange={set('email')} />
+          <Field label="Devise" value={f.currency} onChange={set('currency')} hint="FCFA, GNF, CDF, EUR…" />
+          <Field label="Nombre de lits" type="number" min={0} max={500} value={f.bedCount} onChange={set('bedCount')} />
+          <Btn type="submit" size="lg" className="sm:col-span-2" disabled={busy}>{busy ? 'Enregistrement…' : 'Enregistrer'}</Btn>
+        </form>
+      </Panel>
+      <div className="space-y-6">
+        <Panel>
+          <h2 className="mb-2 flex items-center gap-2 text-lg font-bold"><Building2 size={20} className="text-emerald-700" aria-hidden /> Code de la clinique</h2>
+          <p className="text-sm text-slate-600">À saisir une fois sur chaque appareil (poste de travail).</p>
+          <div className="mt-4 flex items-center justify-between rounded-2xl bg-emerald-50 p-4 ring-1 ring-emerald-200">
+            <span className="font-mono text-2xl font-bold tracking-widest text-emerald-950">{clinic?.code}</span>
+            <Btn size="sm" variant="secondary" onClick={() => { navigator.clipboard?.writeText(clinic?.code ?? ''); notify('Code copié', 'success'); }}><Copy size={15} aria-hidden /> Copier</Btn>
+          </div>
+        </Panel>
+        <Panel>
+          <h2 className="mb-2 flex items-center gap-2 text-lg font-bold"><Download size={20} className="text-emerald-700" aria-hidden /> Vos données</h2>
+          <p className="text-sm text-slate-600">Téléchargez l'intégralité des données de la clinique (patients, historiques, factures, stocks) au format JSON. Conservez ce fichier en lieu sûr : il contient des données médicales.</p>
+          <Btn variant="secondary" className="mt-4 w-full" onClick={exportData}><Download size={16} aria-hidden /> Exporter toutes les données</Btn>
+        </Panel>
+      </div>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+const ACTION_LABELS: Record<string, string> = {
+  LOGIN: 'Connexion', CLINIC_CREATED: 'Clinique créée', CLINIC_UPDATED: 'Paramètres modifiés', USER_CREATED: 'Compte créé', USER_DELETED: 'Compte supprimé',
+  PIN_RESET: 'PIN réinitialisé', PATIENT_CREATED: 'Patient enregistré', PATIENT_MOVED: 'Patient orienté', TREATMENT_CREATED: 'Acte enregistré',
+  INVOICE_CREATED: 'Facture émise', INVOICE_PAID: 'Facture encaissée', INVOICE_CANCELLED: 'Facture annulée', PHARMACY_DISPENSE: 'Délivrance pharmacie',
+  CATALOG_CREATED: 'Article ajouté', CATALOG_UPDATED: 'Article modifié', SHARE_CREATED: 'Code de transfert créé', SHARE_REVOKED: 'Code révoqué',
+  SHARE_IMPORTED: 'Dossier importé', SHARE_USED: 'Dossier transféré', DATA_EXPORTED: 'Export des données',
+};
+
+function AuditLog() {
+  const { api } = useAuth();
+  const [rows, setRows] = useState<any[] | null>(null);
+  useEffect(() => { api('/api/audit').then(setRows).catch(() => setRows([])); }, []);
+  if (!rows) return <Skeleton className="h-96" />;
+  return (
+    <Panel>
+      <h2 className="mb-1 flex items-center gap-2 text-lg font-bold"><History size={20} className="text-emerald-700" aria-hidden /> Journal d'audit</h2>
+      <p className="mb-6 text-sm text-slate-600">Les 200 dernières actions enregistrées dans la clinique.</p>
+      {rows.length === 0 ? <EmptyState icon={<History size={32} />} title="Aucune action enregistrée" /> : (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left text-sm">
+            <thead><tr className="border-b border-slate-200 text-slate-600"><th scope="col" className="py-2 font-semibold">Date</th><th scope="col" className="py-2 font-semibold">Utilisateur</th><th scope="col" className="py-2 font-semibold">Action</th><th scope="col" className="py-2 font-semibold">Détail</th></tr></thead>
+            <tbody className="divide-y divide-slate-100">
+              {rows.map(r => (
+                <tr key={r.id}><td className="whitespace-nowrap py-2 text-slate-700">{dateTime(r.createdAt)}</td><td className="py-2">{r.userName ?? '-'}</td><td className="py-2 font-semibold">{ACTION_LABELS[r.action] ?? r.action}</td><td className="max-w-sm truncate py-2 text-slate-700" title={r.details}>{r.details}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+// ---------------------------------------------------------------------------
+
+function Platform() {
+  const { api } = useAuth();
+  const [rows, setRows] = useState<any[] | null>(null);
+  const [showDemo, setShowDemo] = useState(false);
+  useEffect(() => { api('/api/platform/clinics').then(setRows).catch(() => setRows([])); }, []);
+  if (!rows) return <Skeleton className="h-96" />;
+  const real = rows.filter(r => !r.isDemo);
+  const shown = showDemo ? rows : real;
+  return (
+    <Panel>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold">Cliniques inscrites sur la plateforme</h2>
+          <p className="text-sm text-slate-600">{real.length} clinique(s) réelle(s) · {rows.length - real.length} démo(s) active(s)</p>
+        </div>
+        <label className="flex items-center gap-2 text-sm font-medium text-slate-700"><input type="checkbox" checked={showDemo} onChange={e => setShowDemo(e.target.checked)} className="size-4 accent-emerald-700" /> Afficher les démos</label>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[640px] text-left text-sm">
+          <thead><tr className="border-b border-slate-200 text-slate-600"><th scope="col" className="py-2 font-semibold">Clinique</th><th scope="col" className="py-2 font-semibold">Ville</th><th scope="col" className="py-2 font-semibold">Contact</th><th scope="col" className="py-2 text-right font-semibold">Patients</th><th scope="col" className="py-2 text-right font-semibold">Comptes</th><th scope="col" className="py-2 pl-4 font-semibold">Inscrite le</th></tr></thead>
+          <tbody className="divide-y divide-slate-100">
+            {shown.map(c => (
+              <tr key={c.id}><td className="py-2 font-semibold">{c.name}{c.isDemo && <span className="ml-2 rounded bg-amber-100 px-1.5 text-xs text-amber-900">démo</span>}</td><td className="py-2">{[c.city, c.country].filter(Boolean).join(', ')}</td><td className="py-2">{c.email || c.phone || '-'}</td><td className="py-2 text-right tabular-nums">{c.counts.patients}</td><td className="py-2 text-right tabular-nums">{c.counts.users}</td><td className="py-2 pl-4">{dateTime(c.createdAt)}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
   );
 }

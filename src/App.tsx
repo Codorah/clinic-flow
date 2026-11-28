@@ -1,74 +1,46 @@
-import React, { useState, useEffect } from 'react';
-import LoginPage from './components/ui/animated-characters-login-page';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
+import { usePath, navigate } from './lib/router';
 import { useAuth } from './store/AuthContext';
-import { ClinicLayout } from './components/ClinicLayout';
-import { AdminDashboard } from './components/dashboards/AdminDashboard';
-import { ReceptionDashboard } from './components/dashboards/ReceptionDashboard';
-import { NurseDashboard } from './components/dashboards/NurseDashboard';
-import { DoctorDashboard } from './components/dashboards/DoctorDashboard';
 import { SplashScreen } from './components/SplashScreen';
-import { AnimatePresence } from 'motion/react';
-import {
-  LabDashboard,
-  RadiologyDashboard,
-  PharmacyDashboard,
-  CashierDashboard,
-  HospitalDashboard,
-  AccountingDashboard,
-  SurgeryDashboard
-} from './components/dashboards/SecondaryDashboards';
-import { PatientHistory } from './components/PatientHistory';
 
-export default function App() {
-  const { user, activeWorkstation, loading } = useAuth();
-  const [showSplash, setShowSplash] = useState(true);
+// Découpage du code : le site public ne télécharge pas les tableaux de bord (et inversement).
+const LandingPage = lazy(() => import('./pages/LandingPage'));
+const SignupPage = lazy(() => import('./pages/SignupPage'));
+const ClinicApp = lazy(() => import('./pages/ClinicApp'));
 
+function DemoStart() {
+  const { startDemo } = useAuth();
+  const [error, setError] = useState('');
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setShowSplash(false);
-    }, 3000);
-    return () => clearTimeout(timer);
+    let cancelled = false;
+    startDemo()
+      .then(() => { if (!cancelled) navigate('/app?bienvenue=demo', { replace: true }); })
+      .catch(e => !cancelled && setError(e.message));
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  if (loading || showSplash) {
+  if (error) {
     return (
-      <AnimatePresence>
-        {showSplash && <SplashScreen />}
-      </AnimatePresence>
+      <main className="min-h-[100dvh] grid place-items-center p-6 text-center">
+        <div className="max-w-sm space-y-4">
+          <h1 className="text-2xl font-bold">La démo n'a pas pu démarrer</h1>
+          <p className="text-slate-600">{error}</p>
+          <a href="/" className="inline-block rounded-xl bg-emerald-700 px-5 py-3 font-semibold text-white">Retour à l'accueil</a>
+        </div>
+      </main>
     );
   }
-
-  if (!user) {
-    return <LoginPage />;
-  }
-
-  const renderDashboard = () => {
-    switch (activeWorkstation) {
-      case 'admin': return <AdminDashboard />;
-      case 'reception': return <ReceptionDashboard />;
-      case 'nurse': return <NurseDashboard />;
-      case 'doctor': return <DoctorDashboard />;
-      case 'lab': return <LabDashboard />;
-      case 'radiology': return <RadiologyDashboard />;
-      case 'surgery': return <SurgeryDashboard />;
-      case 'pharmacy': return <PharmacyDashboard />;
-      case 'cashier': return <CashierDashboard />;
-      case 'hospitalization': return <HospitalDashboard />;
-      case 'accounting': return <AccountingDashboard />;
-      case 'records': return <PatientHistory />;
-      default: return (
-        <div className="flex flex-col items-center justify-center h-full text-slate-400">
-          <h3 className="text-2xl font-bold">Awaiting Authorization</h3>
-          <p>Please contact the system administrator to assign your clinical role.</p>
-        </div>
-      );
-    }
-  };
-
-  return (
-    <ClinicLayout>
-      {renderDashboard()}
-    </ClinicLayout>
-  );
+  return <SplashScreen label="Préparation de votre clinique de démonstration…" />;
 }
 
+export default function App() {
+  const path = usePath();
+
+  let page: React.ReactNode;
+  if (path === '/inscription') page = <SignupPage />;
+  else if (path === '/demo') page = <DemoStart />;
+  else if (path === '/app' || path.startsWith('/app/') || path === '/connexion') page = <ClinicApp />;
+  else page = <LandingPage />;
+
+  return <Suspense fallback={<SplashScreen />}>{page}</Suspense>;
+}

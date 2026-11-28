@@ -1,219 +1,176 @@
-import React, { useState, useEffect } from 'react';
+import React, { useMemo, useState } from 'react';
+import { Stethoscope, ClipboardList, FlaskConical, Scan, Pill, Scissors, BedDouble, CheckCircle2, Search, Undo2 } from 'lucide-react';
 import { useAuth } from '../../store/AuthContext';
-import { Button } from '../ui/button';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
-import { Textarea } from '../ui/textarea';
-import {
-  Stethoscope,
-  User,
-  Activity,
-  FlaskConical,
-  Pill,
-  Hospital,
-  Scan,
-  ChevronRight,
-  ClipboardList,
-  CheckCircle2,
-  AlertCircle,
-  Clock,
-  DollarSign,
-  Scissors
-} from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { useToast } from '../../lib/toast';
+import { usePolling } from '../../lib/hooks';
 import { FlowGuide } from '../FlowGuide';
+import { TextAreaField, Btn, EmptyState } from '../ui/field';
+import { QueueList, Panel, PatientHeader, VitalsGrid, HistoryTimeline, AllergyBanner, type Patient } from './shared';
+import { fullName, money } from '../../lib/format';
 
-interface Patient {
-  id: string;
-  firstName: string;
-  lastName: string;
-  status: string;
-  assignedDoctorId?: string;
-  vitals?: any;
-}
+interface CatalogItem { id: string; name: string; price: number; category?: string; stock: number; minStock: number }
 
-interface Treatment {
-  id: string;
-  name: string;
-  price: number;
-  category: string;
-}
+const CATEGORY_LABELS: Record<string, string> = {
+  consultation: 'Consultations', laboratoire: 'Laboratoire', radiologie: 'Imagerie', pharmacie: 'Médicaments',
+  soins: 'Soins', chirurgie: 'Chirurgie', hospitalisation: 'Hospitalisation',
+};
+
+const ORIENTATIONS = [
+  { status: 'LAB_WAITING', label: 'Laboratoire', icon: FlaskConical },
+  { status: 'RADIOLOGY_WAITING', label: 'Radiologie', icon: Scan },
+  { status: 'PHARMACY_WAITING', label: 'Pharmacie', icon: Pill },
+  { status: 'SURGERY_WAITING', label: 'Bloc', icon: Scissors },
+  { status: 'HOSPITALIZED', label: 'Hospitaliser', icon: BedDouble },
+];
 
 export const DoctorDashboard: React.FC = () => {
-  const { user, apiFetch } = useAuth();
+  const { user, api, clinic } = useAuth();
+  const { notify } = useToast();
   const [queue, setQueue] = useState<Patient[]>([]);
-  const [activePatient, setActivePatient] = useState<Patient | null>(null);
-  const [treatments, setTreatments] = useState<Treatment[]>([]);
-  const [selectedTreatments, setSelectedTreatments] = useState<Treatment[]>([]);
+  const [active, setActive] = useState<Patient | null>(null);
+  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [selected, setSelected] = useState<CatalogItem[]>([]);
   const [diagnosis, setDiagnosis] = useState('');
-  const [totalCost, setTotalCost] = useState(0);
+  const [instructions, setInstructions] = useState('');
+  const [filter, setFilter] = useState('');
+  const [busy, setBusy] = useState(false);
+  const currency = clinic?.currency ?? 'FCFA';
 
-  const fetchData = async () => {
+  const load = async () => {
     try {
-      const catRes = await apiFetch('/api/catalog');
-      const catData = await catRes.json();
-      if (Array.isArray(catData)) setTreatments(catData);
+      const [data, cat] = await Promise.all([
+        api<Patient[]>('/api/patients?status=DOCTOR_QUEUE,DOCTOR_CONSULTING&lite=1'),
+        catalog.length ? Promise.resolve(catalog) : api<CatalogItem[]>('/api/catalog'),
+      ]);
+      setCatalog(cat);
+      setQueue(data.filter(p => p.status === 'DOCTOR_QUEUE').reverse());
+      const mine = data.find(p => p.status === 'DOCTOR_CONSULTING' && p.assignedDoctorId === user?.id);
+      if (!mine) setActive(null);
+      else if (mine.id !== active?.id) setActive(await api<Patient>(`/api/patients/${mine.id}`)); // dossier complet avec historique
+    } catch { /* réessai au prochain cycle */ }
+  };
+  usePolling(load, 5000, [user?.id, active?.id]);
 
-      const qRes = await apiFetch('/api/patients');
-      const qData = await qRes.json();
-      if (!Array.isArray(qData)) return;
-      setQueue(qData.filter((p: any) => p.status === 'DOCTOR_QUEUE'));
-      const active = qData.find((p: any) => p.status === 'DOCTOR_CONSULTING' && p.assignedDoctorId === user?.id);
-      setActivePatient(active || null);
-    } catch (e) {
-      console.error(e);
-    }
+  const total = selected.reduce((s, t) => s + t.price, 0);
+  const grouped = useMemo(() => {
+    const f = filter.trim().toLowerCase();
+    const g: Record<string, CatalogItem[]> = {};
+    for (const c of catalog) if (!f || c.name.toLowerCase().includes(f)) (g[c.category || 'autre'] ??= []).push(c);
+    return g;
+  }, [catalog, filter]);
+
+  const take = async (p: Patient) => {
+    setQueue(q => q.filter(x => x.id !== p.id));
+    try {
+      await api(`/api/patients/${p.id}`, { method: 'PUT', json: { status: 'DOCTOR_CONSULTING', assignedDoctorId: user?.id } });
+      setSelected([]); setDiagnosis(''); setInstructions('');
+      setActive(await api<Patient>(`/api/patients/${p.id}`));
+    } catch (e: any) { notify(e.message, 'error'); load(); }
   };
 
-  useEffect(() => {
-    fetchData();
-    const interval = setInterval(fetchData, 5000);
-    return () => clearInterval(interval);
-  }, [user?.id]);
+  const toggle = (t: CatalogItem) => setSelected(s => (s.some(x => x.id === t.id) ? s.filter(x => x.id !== t.id) : [...s, t]));
 
-  useEffect(() => {
-    const cost = selectedTreatments.reduce((acc, t) => acc + t.price, 0);
-    setTotalCost(cost);
-  }, [selectedTreatments]);
-
-  const takePatient = async (id: string) => {
-    const patient = queue.find(p => p.id === id);
-    if (!patient) return;
-    
-    // Immediate UI feedback
-    setQueue(prev => prev.filter(p => p.id !== id));
-    
-    await apiFetch(`/api/patients/${id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: 'DOCTOR_CONSULTING', assignedDoctorId: user?.id })
-    });
-    fetchData();
+  const complete = async (nextStatus: string, label: string) => {
+    if (!active) return;
+    if (!diagnosis.trim() && nextStatus === 'CASHIER_WAITING') { notify('Saisissez un diagnostic avant de terminer la consultation.', 'error'); return; }
+    setBusy(true);
+    try {
+      const names = selected.map(t => t.name).join(', ');
+      await api('/api/treatments', {
+        json: {
+          patientId: active.id, type: 'CONSULTATION', status: 'completed', diagnosis: diagnosis.trim() || undefined,
+          prescriptions: names || undefined, description: instructions.trim() ? `Consignes / posologie : ${instructions.trim()}` : undefined,
+        },
+      });
+      if (total > 0) await api('/api/invoices', { json: { patientId: active.id, amount: total, service: names } });
+      await api(`/api/patients/${active.id}`, { method: 'PUT', json: { status: nextStatus } });
+      notify(`${fullName(active)} orienté(e) vers : ${label}`, 'success');
+      setSelected([]); setDiagnosis(''); setInstructions(''); setActive(null);
+      load();
+    } catch (e: any) { notify(e.message, 'error'); }
+    finally { setBusy(false); }
   };
 
-  const toggleTreatment = (t: Treatment) => {
-    if (selectedTreatments.find(item => item.id === t.id)) {
-      setSelectedTreatments(selectedTreatments.filter(item => item.id !== t.id));
-    } else {
-      setSelectedTreatments([...selectedTreatments, t]);
-    }
-  };
-
-  const handleComplete = async (nextStatus: string) => {
-    if (!activePatient) return;
-    
-    // Create Treatment Record
-    await apiFetch('/api/treatments', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        patientId: activePatient.id,
-        type: 'General Consultation',
-        status: 'completed',
-        diagnosis: diagnosis,
-        prescriptions: selectedTreatments.map(t => t.name).join(', '),
-        description: `Consultation by Dr. ${user?.displayName}`
-      })
-    });
-
-    // Create Invoice
-    await apiFetch('/api/invoices', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        patientId: activePatient.id,
-        amount: totalCost,
-        status: 'pending',
-        service: selectedTreatments.map(t => t.name).join(', ')
-      })
-    });
-
-    // Update Patient Status
-    await apiFetch(`/api/patients/${activePatient.id}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status: nextStatus, vitals: activePatient.vitals })
-    });
-
-    setDiagnosis('');
-    setSelectedTreatments([]);
-    fetchData();
+  const release = async () => {
+    if (!active) return;
+    try { await api(`/api/patients/${active.id}`, { method: 'PUT', json: { status: 'DOCTOR_QUEUE', assignedDoctorId: null } }); setActive(null); load(); }
+    catch (e: any) { notify(e.message, 'error'); }
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <FlowGuide currentStepId="doctor" />
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
-        <div className="lg:col-span-1 space-y-6">
-          <div className="flex items-center justify-between">
-            <h3 className="font-bold text-xl text-slate-800 flex items-center gap-2"><ClipboardList className="text-emerald-600" /> File d'Attente </h3>
-            <span className="bg-emerald-100 text-emerald-700 px-2 py-1 rounded-lg text-xs font-bold">{queue.length} Prêts</span>
-          </div>
-          <div className="space-y-4">
-            {queue.map(p => (
-              <motion.div key={p.id} className="bg-white p-5 rounded-3xl border border-slate-200 shadow-sm group hover:border-emerald-300 transition-all">
-                <div className="flex justify-between items-start mb-2"> <h4 className="font-bold text-slate-800">{p.firstName} {p.lastName}</h4><ChevronRight size={16} /></div>
-                <Button onClick={() => takePatient(p.id)} className="w-full rounded-xl bg-slate-50 text-slate-700 hover:bg-emerald-600 hover:text-white font-bold">Lancer la Consultation</Button>
-              </motion.div>
-            ))}
-            {queue.length === 0 && <div className="bg-slate-50 border-2 border-dashed border-slate-200 rounded-3xl p-12 text-center text-slate-400"><CheckCircle2 className="mx-auto mb-2 opacity-20" size={40} /><p className="text-sm font-medium italic">Tous les dossiers traités</p></div>}
-          </div>
-        </div>
+      <div className="grid gap-6 xl:grid-cols-[minmax(260px,1fr)_3fr]">
+        <QueueList title="Patients prêts" icon={<ClipboardList size={20} />} patients={queue} empty="Tous les dossiers sont traités"
+          renderMeta={p => (p.treatments?.length || p.vitals?.temp ? <p className="mt-1 text-xs text-slate-600">{p.vitals?.temp ? `T° ${p.vitals.temp} °C` : ''}</p> : null)}
+          action={p => <Btn variant="secondary" className="w-full" onClick={() => take(p)} disabled={!!active}>Commencer la consultation</Btn>} />
 
-        <div className="lg:col-span-3">
-          <AnimatePresence mode="wait">
-            {activePatient ? (
-              <motion.div key="active" className="grid grid-cols-1 xl:grid-cols-3 gap-8">
-                <div className="xl:col-span-1 space-y-6">
-                  <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm">
-                    <div className="flex items-center gap-4 mb-6 pb-6 border-b">
-                      <div className="size-14 rounded-2xl bg-emerald-100 flex items-center justify-center text-emerald-700"><User size={28} /></div>
-                      <div><h3 className="font-bold text-xl">{activePatient.firstName} {activePatient.lastName}</h3><p className="text-xs text-slate-400">{activePatient.id.slice(0,8)}</p></div>
-                    </div>
-                    <div className="space-y-4">
-                      <h4 className="text-xs font-bold uppercase text-slate-400">Observations Infirmières</h4>
-                      <div className="grid grid-cols-2 gap-3">
-                        <div className="bg-slate-50 p-3 rounded-2xl border"><p className="text-[9px] uppercase font-bold text-slate-400">Temp</p><p className="text-sm font-black">{activePatient.vitals?.temp}°C</p></div>
-                        <div className="bg-slate-50 p-3 rounded-2xl border"><p className="text-[9px] uppercase font-bold text-slate-400">Tension</p><p className="text-sm font-black">{activePatient.vitals?.bp}</p></div>
-                        <div className="bg-slate-50 p-3 rounded-2xl border"><p className="text-[9px] uppercase font-bold text-slate-400">Pouls</p><p className="text-sm font-black">{activePatient.vitals?.hr} bpm</p></div>
-                      </div>
-                      <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-100 italic font-medium">"{activePatient.vitals?.concerns}"</div>
+        {active ? (
+          <div className="grid gap-6 2xl:grid-cols-[1fr_1.4fr]">
+            <div className="space-y-6">
+              <Panel>
+                <PatientHeader patient={active} subtitle="En consultation" icon={<Stethoscope size={26} />} />
+                <AllergyBanner patient={active} />
+                <h3 className="mb-3 text-sm font-semibold text-slate-700">Constantes infirmières</h3>
+                <VitalsGrid vitals={active.vitals} />
+              </Panel>
+              <Panel>
+                <h3 className="mb-4 font-bold text-slate-900">Historique et résultats</h3>
+                <HistoryTimeline treatments={active.treatments} limit={8} />
+              </Panel>
+            </div>
+
+            <Panel className="flex flex-col">
+              <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+                <h3 className="flex items-center gap-2 text-xl font-bold"><Stethoscope size={22} className="text-emerald-700" aria-hidden /> Évaluation clinique</h3>
+                <p className="rounded-xl bg-emerald-700 px-4 py-2 text-lg font-bold text-white" aria-live="polite">{money(total, currency)}</p>
+              </div>
+              <div className="space-y-6">
+                <TextAreaField label="Diagnostic" value={diagnosis} onChange={e => setDiagnosis(e.target.value)} placeholder="Conclusions cliniques…" required />
+                <div>
+                  <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+                    <h4 className="text-sm font-semibold text-slate-800">Actes, examens et médicaments <span className="font-normal text-slate-600">({selected.length} sélectionné{selected.length > 1 ? 's' : ''})</span></h4>
+                    <div className="relative">
+                      <label htmlFor="cat-filter" className="sr-only">Filtrer le catalogue</label>
+                      <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" aria-hidden />
+                      <input id="cat-filter" value={filter} onChange={e => setFilter(e.target.value)} placeholder="Filtrer…" className="h-9 w-44 rounded-lg border border-slate-300 pl-8 pr-2 text-sm focus:border-emerald-600 focus:outline-none" />
                     </div>
                   </div>
-                </div>
-
-                <div className="xl:col-span-2 space-y-6">
-                  <div className="bg-white p-8 rounded-[2rem] border border-slate-200 shadow-sm flex flex-col h-full">
-                    <div className="flex justify-between mb-8">
-                       <div className="flex items-center gap-3"><Stethoscope className="text-emerald-600" /><h3 className="text-2xl font-black text-slate-800">Évaluation Clinique</h3></div>
-                       <div className="bg-emerald-600 text-white px-4 py-2 rounded-2xl font-black text-lg">{totalCost.toLocaleString()} FCFA</div>
-                    </div>
-                    <div className="space-y-8 flex-1">
-                      <div className="space-y-4"><Label className="text-lg font-bold">Diagnostic Final</Label><Textarea value={diagnosis} onChange={e => setDiagnosis(e.target.value)} placeholder="Saisir les conclusions..." className="min-h-[120px] rounded-2xl bg-slate-50 p-4" /></div>
-                      <div className="space-y-4"><Label className="text-lg font-bold">Traitements & Procédures</Label>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                          {treatments.map(t => (
-                            <button key={t.id} onClick={() => toggleTreatment(t)} className={`p-3 rounded-2xl border text-left transition-all ${selectedTreatments.find(item => item.id === t.id) ? 'bg-emerald-600 text-white' : 'bg-white text-slate-600'}`}>
-                              <p className="text-xs font-bold truncate">{t.name}</p><p className="text-[10px] opacity-70">{t.price} FCFA</p>
-                            </button>
-                          ))}
+                  <div className="max-h-80 space-y-4 overflow-y-auto pr-1">
+                    {Object.entries(grouped).map(([cat, items]) => (
+                      <fieldset key={cat}>
+                        <legend className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-600">{CATEGORY_LABELS[cat] ?? cat}</legend>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                          {items.map(t => {
+                            const on = selected.some(x => x.id === t.id);
+                            const out = t.category === 'pharmacie' && t.stock <= 0;
+                            return (
+                              <button key={t.id} type="button" aria-pressed={on} onClick={() => toggle(t)} className={`rounded-xl border px-3 py-2.5 text-left text-sm transition-colors ${on ? 'border-emerald-700 bg-emerald-700 text-white' : 'border-slate-200 bg-white text-slate-800 hover:border-emerald-400'}`}>
+                                <span className="block font-semibold">{t.name}</span>
+                                <span className={`text-xs ${on ? 'text-emerald-50' : 'text-slate-600'}`}>{money(t.price, currency)}{out ? ' · rupture de stock' : ''}</span>
+                              </button>
+                            );
+                          })}
                         </div>
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3 mt-8">
-                      <Button type="button" className="h-14 rounded-xl px-1 font-bold text-xs" variant="outline" onClick={() => handleComplete('LAB_WAITING')}><FlaskConical className="mr-1" size={14} /> Labo</Button>
-                      <Button type="button" className="h-14 rounded-xl px-1 font-bold text-xs" variant="outline" onClick={() => handleComplete('RADIOLOGY_WAITING')}><Scan className="mr-1" size={14} /> Radio</Button>
-                      <Button type="button" className="h-14 rounded-xl px-1 font-bold text-xs" variant="outline" onClick={() => handleComplete('PHARMACY_WAITING')}><Pill className="mr-1" size={14} /> Pharma</Button>
-                      <Button type="button" className="h-14 rounded-xl px-1 font-bold text-xs" variant="outline" onClick={() => handleComplete('SURGERY_WAITING')}><Scissors className="mr-1" size={14} /> Chirurgie</Button>
-                      <Button type="button" className="h-14 rounded-xl px-1 font-bold text-xs" variant="outline" onClick={() => handleComplete('HOSPITALIZED')}><Hospital className="mr-1" size={14} /> Hospit.</Button>
-                      <Button type="button" className="h-14 rounded-xl px-1 font-bold text-xs bg-emerald-600 hover:bg-emerald-700 text-white" onClick={() => handleComplete('CASHIER_WAITING')}><CheckCircle2 className="mr-1" size={14} /> Terminer</Button>
-                    </div>
+                      </fieldset>
+                    ))}
                   </div>
                 </div>
-              </motion.div>
-            ) : <div className="h-[500px] flex flex-col items-center justify-center text-slate-400 bg-slate-50 rounded-[2rem] border-2 border-dashed border-slate-200"> <Stethoscope size={48} className="mb-4 opacity-20" /><h3 className="text-xl font-bold">Sélectionnez un Patient</h3></div>}
-          </AnimatePresence>
-        </div>
+                <TextAreaField label="Posologie et consignes" value={instructions} onChange={e => setInstructions(e.target.value)} placeholder="Ex. Paracétamol 500 mg : 1 comprimé 3 fois par jour pendant 5 jours" hint="Transmis à la pharmacie et conservé dans le dossier" />
+              </div>
+              <div className="mt-8">
+                <p className="mb-3 text-sm font-semibold text-slate-800">Orienter le patient</p>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                  {ORIENTATIONS.map(o => (
+                    <Btn key={o.status} variant="secondary" disabled={busy} onClick={() => complete(o.status, o.label)} className="h-12"><o.icon size={16} aria-hidden /> {o.label}</Btn>
+                  ))}
+                  <Btn disabled={busy} onClick={() => complete('CASHIER_WAITING', 'la caisse')} className="h-12"><CheckCircle2 size={16} aria-hidden /> Terminer</Btn>
+                </div>
+                <button onClick={release} className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-slate-900"><Undo2 size={15} aria-hidden /> Remettre le patient dans la file</button>
+              </div>
+            </Panel>
+          </div>
+        ) : <EmptyState icon={<Stethoscope size={40} />} title="Aucune consultation en cours" text="Commencez la consultation du premier patient de la file." />}
       </div>
     </div>
   );

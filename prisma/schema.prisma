@@ -1,90 +1,196 @@
+// ClinicFlow — schéma multi-cliniques (multi-tenant)
+// Chaque donnée métier appartient à une clinique (clinicId). L'isolation est
+// appliquée côté serveur sur CHAQUE requête (voir server/app.ts → scoped()).
+//
+// Base : PostgreSQL (Supabase). Le rôle `clinicflow_app` ne voit que le schéma
+// `clinicflow` (search_path), il n'a aucun accès aux autres données du projet.
+
 datasource db {
-  provider = "sqlite"
-  url      = "file:./dev.db"
+  provider  = "postgresql"
+  url       = env("DATABASE_URL") // pooler transaction (6543) — runtime serverless
+  directUrl = env("DIRECT_URL")   // pooler session (5432) — migrations
 }
 
 generator client {
-  provider = "prisma-client-js"
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "rhel-openssl-3.0.x"]
 }
 
-model Hospital {
-  id        Int      @id @default(1)
-  name      String   @default("Clinic of Grace")
+model Clinic {
+  id        String   @id @default(cuid())
+  name      String
+  slug      String   @unique
+  /// Code court (ex: GRACE-7K2Q) saisi sur les postes de travail pour se rattacher à la clinique
+  code      String   @unique
+  city      String?
+  country   String?
+  phone     String?
+  email     String?
+  currency  String   @default("FCFA")
+  bedCount  Int      @default(20)
+  /// Bac à sable de démonstration : supprimé automatiquement après 7 jours
+  isDemo    Boolean  @default(false)
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+
+  users        User[]
+  patients     Patient[]
+  catalog      CatalogItem[]
+  treatments   Treatment[]
+  invoices     Invoice[]
+  sharesOut    PatientShare[] @relation("ShareSource")
+  auditLogs    AuditLog[]
+
+  @@index([isDemo, createdAt])
 }
 
 model User {
-  id          String   @id @default(cuid())
-  email       String?  @unique
-  username    String?  @unique
-  password    String?  // For admin
-  pin         String?  // For workstation staff
-  displayName String?
-  role        String   // admin, reception, doctor, etc.
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id             String    @id @default(cuid())
+  clinicId       String
+  clinic         Clinic    @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  /// E-mail unique globalement : les administrateurs se connectent par e-mail
+  email          String?   @unique
+  /// Identifiant du poste (reception, doctor, …) — unique au sein d'une clinique
+  username       String?
+  password       String?   // bcrypt — administrateurs
+  pin            String?   // bcrypt — postes de travail (jamais stocké en clair)
+  displayName    String?
+  role           String
+  failedAttempts Int       @default(0)
+  lockedUntil    DateTime?
+  lastLoginAt    DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
 
-  patients    Patient[]
+  patients Patient[]
+
+  @@unique([clinicId, username])
+  @@index([clinicId])
 }
 
 model Patient {
-  id            String      @id @default(cuid())
-  firstName     String
-  lastName      String
-  age           Int?
-  gender        String?
-  birthDate     DateTime?
-  phone         String?
-  address       String?
-  bloodGroup    String?
-  insuranceId   String?
-  status        String?     // RECEPTION, NURSE_QUEUE, DOCTOR_READY, etc.
+  id               String    @id @default(cuid())
+  clinicId         String
+  clinic           Clinic    @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  /// Numéro de dossier lisible, unique par clinique (ex: P-000042)
+  fileNumber       String?
+  firstName        String
+  lastName         String
+  age              Int?
+  gender           String?
+  birthDate        DateTime?
+  phone            String?
+  address          String?
+  bloodGroup       String?
+  allergies        String?
+  insuranceId      String?
+  status           String?   // RECEPTION, NURSE_QUEUE, DOCTOR_QUEUE, … DISCHARGED
   emergencyContact String?
-  vitals        Json?       // To store Temperature, BP, etc.
-  assignedNurseId String?
+  vitals           Json?
+  assignedNurseId  String?
   assignedDoctorId String?
-  createdAt     DateTime    @default(now())
-  updatedAt     DateTime    @updatedAt
-  
-  createdBy     User?       @relation(fields: [createdById], references: [id])
-  createdById   String?
-  
-  treatments    Treatment[]
-  invoices      Invoice[]
+  hospitalizedAt   DateTime?
+  bedNumber        Int?
+  /// Si le dossier a été importé depuis une autre clinique
+  importedFrom     String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  createdBy   User?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdById String?
+
+  treatments Treatment[]
+  invoices   Invoice[]
+  shares     PatientShare[]
+
+  @@unique([clinicId, fileNumber])
+  @@index([clinicId, status])
+  @@index([clinicId, createdAt])
 }
 
 model CatalogItem {
   id        String   @id @default(cuid())
+  clinicId  String
+  clinic    Clinic   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
   name      String
   price     Float
   category  String?
   stock     Int      @default(100)
   minStock  Int      @default(10)
   createdAt DateTime @default(now())
+
+  @@index([clinicId])
 }
 
 model Treatment {
-  id          String   @id @default(cuid())
-  patient     Patient  @relation(fields: [patientId], references: [id])
-  patientId   String
-  type        String   // Observation, Consultation, Surgery, etc.
-  status      String   // ongoing, completed, pending
-  description String?
-  symptoms    String?
-  diagnosis   String?
+  id            String   @id @default(cuid())
+  clinicId      String
+  clinic        Clinic   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  patient       Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId     String
+  type          String   // CONSULTATION, LAB_RESULT, RADIOLOGY_REPORT, SURGERY_REPORT, PHARMACY_DISPENSE, IMPORTED
+  status        String   // ongoing, completed, pending
+  description   String?
+  symptoms      String?
+  diagnosis     String?
   prescriptions String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  authorName    String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([clinicId, type, createdAt])
+  @@index([patientId])
 }
 
 model Invoice {
-  id          String   @id @default(cuid())
-  patient     Patient  @relation(fields: [patientId], references: [id])
-  patientId   String
-  amount      Float
-  status      String   // paid, pending, cancelled
-  service     String?
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  id        String   @id @default(cuid())
+  clinicId  String
+  clinic    Clinic   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  patient   Patient  @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  patientId String
+  amount    Float
+  status    String   // paid, pending, cancelled
+  service   String?
+  paidAt    DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([clinicId, status])
+  @@index([patientId])
+}
+
+/// Partage sécurisé d'un dossier patient entre deux cliniques (code à usage unique, expirant)
+model PatientShare {
+  id               String    @id @default(cuid())
+  code             String    @unique
+  patientId        String
+  patient          Patient   @relation(fields: [patientId], references: [id], onDelete: Cascade)
+  fromClinicId     String
+  fromClinic       Clinic    @relation("ShareSource", fields: [fromClinicId], references: [id], onDelete: Cascade)
+  createdById      String?
+  createdByName    String?
+  consent          Boolean   @default(false)
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  usedAt           DateTime?
+  usedByClinicName String?
+  createdAt        DateTime  @default(now())
+
+  @@index([fromClinicId])
+}
+
+/// Journal d'audit : qui a fait quoi, quand (traçabilité médicale)
+model AuditLog {
+  id        String   @id @default(cuid())
+  clinicId  String
+  clinic    Clinic   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  userId    String?
+  userName  String?
+  action    String
+  entity    String?
+  entityId  String?
+  details   String?
+  createdAt DateTime @default(now())
+
+  @@index([clinicId, createdAt])
 }

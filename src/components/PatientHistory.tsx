@@ -1,277 +1,167 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { History, Search, Share2, Printer, Download, X, Link2Off, RefreshCw } from 'lucide-react';
 import { useAuth } from '../store/AuthContext';
-import {
-  History,
-  Search, 
-  User, 
-  Calendar, 
-  FileText, 
-  Activity, 
-  Thermometer, 
-  Heart,
-  ChevronRight,
-  Stethoscope
-} from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
-
-interface Patient {
-  id: string;
-  firstName: string;
-  lastName: string;
-  age?: number;
-  phone: string;
-  status: string;
-  vitals?: any;
-  treatments?: any[];
-}
+import { useToast } from '../lib/toast';
+import { SelectField, Btn, EmptyState, Skeleton } from './ui/field';
+import { Panel, VitalsGrid, HistoryTimeline, AllergyBanner, type Patient } from './dashboards/shared';
+import { STATUS_LABELS, date, dateTime, fullName, money } from '../lib/format';
+import { ShareModal, ImportShareModal } from './SharingModals';
+import { printArea } from '../lib/print';
+import { useEscape } from '../lib/hooks';
 
 export const PatientHistory: React.FC = () => {
-  const { apiFetch } = useAuth();
-  const [search, setSearch] = useState('');
-  const [allPatients, setAllPatients] = useState<Patient[]>([]);
-  const [filteredPatients, setFilteredPatients] = useState<Patient[]>([]);
-  const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
-  const [loading, setLoading] = useState(false);
+  const { api, searchQuery, clinic, role } = useAuth();
+  const { notify } = useToast();
+  const [all, setAll] = useState<Patient[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState(searchQuery);
+  const [status, setStatus] = useState('ALL');
+  const [age, setAge] = useState('ALL');
+  const [selected, setSelected] = useState<Patient | null>(null);
+  const [shareFor, setShareFor] = useState<Patient | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [shares, setShares] = useState<any[]>([]);
+  const currency = clinic?.currency ?? 'FCFA';
+  const canShare = role === 'admin' || role === 'doctor' || role === 'reception';
+  useEscape(() => setSelected(null), !!selected);
 
-  // Filters State
-  const [statusFilter, setStatusFilter] = useState('ALL');
-  const [ageFilter, setAgeFilter] = useState('ALL');
-
-  const loadPatients = async () => {
+  const load = async () => {
     setLoading(true);
     try {
-      const res = await apiFetch('/api/patients');
-      const data = await res.json();
-      if (Array.isArray(data)) {
-        setAllPatients(data);
+      setAll(await api<Patient[]>('/api/patients?limit=1000'));
+      if (canShare) setShares(await api<any[]>('/api/shares'));
+    } catch (e: any) { notify(e.message, 'error'); }
+    finally { setLoading(false); }
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, []);
+  useEffect(() => { setSearch(searchQuery); }, [searchQuery]);
+
+  const filtered = useMemo(() => {
+    const t = search.trim().toLowerCase();
+    return all.filter(p => {
+      if (t && !(`${p.firstName} ${p.lastName}`.toLowerCase().includes(t) || p.phone?.toLowerCase().includes(t) || p.fileNumber?.toLowerCase().includes(t)
+        || p.treatments?.some(x => x.diagnosis?.toLowerCase().includes(t)))) return false;
+      if (status !== 'ALL' && p.status !== status) return false;
+      if (age !== 'ALL') {
+        if (p.age == null) return false;
+        if (age === 'CHILD' && p.age >= 18) return false;
+        if (age === 'ADULT' && (p.age < 18 || p.age > 60)) return false;
+        if (age === 'SENIOR' && p.age <= 60) return false;
       }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
+      return true;
+    });
+  }, [all, search, status, age]);
+
+  const revoke = async (id: string) => {
+    try { await api(`/api/shares/${id}`, { method: 'DELETE' }); notify('Code de transfert révoqué', 'success'); load(); }
+    catch (e: any) { notify(e.message, 'error'); }
   };
 
-  useEffect(() => {
-    loadPatients();
-  }, []);
-
-  useEffect(() => {
-    let result = [...allPatients];
-
-    // Text search filter
-    if (search.trim()) {
-      const term = search.toLowerCase();
-      result = result.filter(p =>
-        p.firstName.toLowerCase().includes(term) ||
-        p.lastName.toLowerCase().includes(term) ||
-        p.id.toLowerCase().includes(term) ||
-        p.phone?.toLowerCase().includes(term) ||
-        p.treatments?.some(t => t.diagnosis?.toLowerCase().includes(term))
-      );
-    }
-
-    // Status filter
-    if (statusFilter !== 'ALL') {
-      result = result.filter(p => p.status === statusFilter);
-    }
-
-    // Age filter
-    if (ageFilter !== 'ALL') {
-      result = result.filter(p => {
-        if (!p.age) return false;
-        if (ageFilter === 'CHILD') return p.age < 18;
-        if (ageFilter === 'ADULT') return p.age >= 18 && p.age <= 60;
-        if (ageFilter === 'SENIOR') return p.age > 60;
-        return true;
-      });
-    }
-
-    setFilteredPatients(result);
-  }, [search, allPatients, statusFilter, ageFilter]);
-
-  const statusLabels: Record<string, string> = {
-    RECEPTION: 'Enregistrement',
-    NURSE_QUEUE: 'Infirmerie (File)',
-    NURSE_CHECKING: 'Infirmerie (Soin)',
-    DOCTOR_QUEUE: 'Médecin (File)',
-    DOCTOR_CONSULTING: 'Médecin (Consult)',
-    LAB_WAITING: 'Laboratoire',
-    RADIOLOGY_WAITING: 'Radiologie',
-    SURGERY_WAITING: 'Bloc Chirurgical',
-    PHARMACY_WAITING: 'Pharmacie',
-    HOSPITALIZED: 'Hospitalisé',
-    CASHIER_WAITING: 'Facturation',
-    DISCHARGED: 'Sorti / Congédié'
-  };
+  const activeShares = shares.filter(s => !s.revokedAt && !s.usedAt && new Date(s.expiresAt) > new Date());
 
   return (
-    <div className="space-y-8">
-      <div className="bg-white p-8 rounded-[2.5rem] border border-slate-200 shadow-sm">
-        <div className="flex items-center justify-between mb-8">
-          <div className="flex items-center gap-3">
-            <History className="text-emerald-600" />
-            <h2 className="text-2xl font-black text-slate-800 animate-pulse">Archives de l'Établissement</h2>
-          </div>
-          <button 
-            onClick={loadPatients}
-            className="px-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-slate-600 hover:bg-slate-100 font-bold text-xs flex items-center gap-2"
-          >
-            Actualiser les dossiers
-          </button>
-        </div>
-
-        {/* Filters Panel */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
-          <div className="relative md:col-span-2">
-            <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input 
-              type="text" 
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Rechercher par nom, téléphone, diagnostic..."
-              className="w-full h-12 rounded-xl bg-slate-50 border border-slate-200 focus:border-emerald-500 focus:bg-white px-12 font-bold text-sm transition-all outline-none"
-            />
-          </div>
-
-          <div className="relative">
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="w-full h-12 rounded-xl border border-slate-200 bg-slate-50 px-4 font-bold text-sm text-slate-700 outline-none focus:border-emerald-500 focus:bg-white transition-all"
-            >
-              <option value="ALL">Tous les statuts</option>
-              {Object.entries(statusLabels).map(([key, value]) => (
-                <option key={key} value={key}>{value}</option>
-              ))}
-            </select>
-          </div>
-
-          <div className="relative">
-            <select
-              value={ageFilter}
-              onChange={(e) => setAgeFilter(e.target.value)}
-              className="w-full h-12 rounded-xl border border-slate-200 bg-slate-50 px-4 font-bold text-sm text-slate-700 outline-none focus:border-emerald-500 focus:bg-white transition-all"
-            >
-              <option value="ALL">Tous les âges</option>
-              <option value="CHILD">Enfants (&lt; 18 ans)</option>
-              <option value="ADULT">Adultes (18 - 60 ans)</option>
-              <option value="SENIOR">Séniors (&gt; 60 ans)</option>
-            </select>
+    <div className="space-y-6">
+      <Panel>
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="flex items-center gap-2 text-xl font-bold"><History size={22} className="text-emerald-700" aria-hidden /> Archives de l'établissement</h2>
+          <div className="flex flex-wrap gap-2">
+            {canShare && <Btn variant="secondary" onClick={() => setImportOpen(true)}><Download size={16} aria-hidden /> Importer un dossier</Btn>}
+            <Btn variant="ghost" onClick={load} aria-label="Actualiser la liste"><RefreshCw size={16} aria-hidden /></Btn>
           </div>
         </div>
-
-        {/* Patients Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filteredPatients.map(p => (
-            <button 
-              key={p.id}
-              onClick={() => setSelectedPatient(p)}
-              className="p-6 rounded-2xl border-2 border-slate-50 hover:border-emerald-500 bg-white text-left transition-all group shadow-sm flex flex-col justify-between"
-            >
-              <div className="flex justify-between items-start w-full">
-                <div>
-                  <h4 className="font-bold text-slate-800 group-hover:text-emerald-700">{p.firstName} {p.lastName}</h4>
-                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mt-1">ID: {p.id.slice(0, 8)} • Age: {p.age || '?'}</p>
-                </div>
-                <div className={`text-[9px] font-black px-2 py-1 rounded-lg uppercase ${
-                  p.status === 'DISCHARGED' ? 'bg-emerald-50 text-emerald-700 border border-emerald-100' : 
-                  p.status === 'HOSPITALIZED' ? 'bg-indigo-50 text-indigo-700 border border-indigo-100' :
-                  p.status === 'SURGERY_WAITING' ? 'bg-red-50 text-red-700 border border-red-100' :
-                  'bg-amber-50 text-amber-700 border border-amber-100'
-                }`}>
-                  {statusLabels[p.status] || p.status}
-                </div>
-              </div>
-            </button>
-          ))}
-          {loading && <div className="col-span-full text-center py-12 text-slate-400 italic">Accès à la base de données...</div>}
-          {filteredPatients.length === 0 && !loading && <div className="col-span-full text-center py-12 text-slate-400">Aucun patient ne correspond aux critères.</div>}
-        </div>
-      </div>
-
-      <AnimatePresence>
-        {selectedPatient && (
-          <motion.div 
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="bg-white p-12 rounded-[3rem] border border-slate-200 shadow-2xl relative overflow-hidden"
-          >
-            <button 
-              onClick={() => setSelectedPatient(null)}
-              className="absolute top-8 right-8 text-slate-400 hover:text-slate-600 font-bold"
-            >
-              Fermer le Dossier
-            </button>
-
-            <div className="flex flex-col lg:flex-row gap-12">
-              <div className="lg:w-1/3 space-y-8">
-                <div className="flex items-center gap-6">
-                  <div className="size-20 rounded-[2rem] bg-emerald-100 flex items-center justify-center text-emerald-700 shadow-xl">
-                    <User size={40} />
-                  </div>
-                  <div>
-                    <h3 className="text-3xl font-black text-slate-900">{selectedPatient.firstName} {selectedPatient.lastName}</h3>
-                    <p className="font-bold text-slate-400">{selectedPatient.phone}</p>
-                  </div>
-                </div>
-
-                <div className="p-6 bg-slate-50 rounded-3xl border space-y-4">
-                  <h4 className="text-xs font-black uppercase tracking-[0.2em] text-slate-400">Dernières Constantes</h4>
-                  <div className="grid grid-cols-2 gap-4">
-                    <VitalItem label="Âge" value={`${selectedPatient.age || '--'} ans`} icon={<Calendar size={14} />} />
-                    <VitalItem label="Temp" value={`${selectedPatient.vitals?.temp || '--'}°C`} icon={<Thermometer size={14} />} />
-                    <VitalItem label="Tension" value={selectedPatient.vitals?.bp || '--'} icon={<Activity size={14} />} />
-                    <VitalItem label="Pouls" value={`${selectedPatient.vitals?.hr || '--'} bpm`} icon={<Heart size={14} />} />
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex-1">
-                <h4 className="text-xl font-bold mb-8 flex items-center gap-3">
-                  <Stethoscope className="text-emerald-600" /> Historique Clinique
-                </h4>
-                <div className="space-y-6">
-                  {selectedPatient.treatments?.map((t: any) => (
-                    <div key={t.id} className="p-6 rounded-3xl border border-slate-100 bg-white shadow-sm">
-                      <div className="flex justify-between items-start mb-4">
-                        <div>
-                          <p className="text-xs font-bold text-emerald-600 uppercase mb-1">{new Date(t.createdAt).toLocaleDateString()}</p>
-                          <h5 className="font-bold text-lg">{t.type || 'Évaluation Clinique'}</h5>
-                        </div>
-                        <span className="text-[10px] bg-slate-900 text-white px-2 py-1 rounded font-black uppercase">Confirmé</span>
-                      </div>
-                      <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-100 italic text-sm text-emerald-900 mb-4">
-                        "{t.diagnosis || 'Aucun diagnostic enregistré'}"
-                      </div>
-                      <div className="flex items-center gap-2 text-xs font-bold text-slate-400">
-                        <FileText size={14} /> {t.prescriptions || 'Aucune prescription enregistrée'}
-                      </div>
-                    </div>
-                  ))}
-                  {(!selectedPatient.treatments || selectedPatient.treatments.length === 0) && (
-                    <div className="text-center py-20 text-slate-300">
-                      <FileText size={48} className="mx-auto mb-4 opacity-20" />
-                      <p className="font-bold italic">Aucun traitement enregistré</p>
-                    </div>
-                  )}
-                </div>
-              </div>
+        <div className="mb-6 grid gap-4 md:grid-cols-4">
+          <div className="flex flex-col gap-2 md:col-span-2">
+            <label htmlFor="arch-search" className="text-sm font-semibold text-slate-800">Rechercher</label>
+            <div className="relative">
+              <Search size={17} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500" aria-hidden />
+              <input id="arch-search" type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Nom, téléphone, n° dossier, diagnostic…" className="h-12 w-full rounded-xl border border-slate-300 bg-white pl-10 pr-3 text-slate-900 placeholder:text-slate-500 focus:border-emerald-600 focus:outline-none focus:ring-4 focus:ring-emerald-600/15" />
             </div>
-          </motion.div>
+          </div>
+          <SelectField label="Statut" value={status} onChange={e => setStatus(e.target.value)}>
+            <option value="ALL">Tous les statuts</option>
+            {Object.entries(STATUS_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </SelectField>
+          <SelectField label="Âge" value={age} onChange={e => setAge(e.target.value)}>
+            <option value="ALL">Tous les âges</option><option value="CHILD">Enfants (moins de 18 ans)</option><option value="ADULT">Adultes (18 à 60 ans)</option><option value="SENIOR">Plus de 60 ans</option>
+          </SelectField>
+        </div>
+        <p className="mb-3 text-sm text-slate-600" aria-live="polite">{loading ? 'Chargement…' : `${filtered.length} dossier(s)`}</p>
+        {loading ? (
+          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">{[0, 1, 2, 3, 4, 5].map(i => <Skeleton key={i} className="h-20" />)}</div>
+        ) : filtered.length === 0 ? <EmptyState icon={<Search size={32} />} title="Aucun dossier ne correspond" text="Modifiez la recherche ou les filtres." /> : (
+          <ul className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+            {filtered.map(p => (
+              <li key={p.id}>
+                <button onClick={() => setSelected(p)} className="flex w-full items-start justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 text-left transition-colors hover:border-emerald-400">
+                  <span className="min-w-0">
+                    <span className="block truncate font-semibold text-slate-900">{fullName(p)}</span>
+                    <span className="text-sm text-slate-600">{p.fileNumber}{p.age != null ? ` · ${p.age} ans` : ''}</span>
+                    {p.importedFrom && <span className="mt-1 block text-xs text-sky-800">Importé de {p.importedFrom}</span>}
+                  </span>
+                  <span className={`shrink-0 rounded-lg px-2 py-1 text-xs font-semibold ${p.status === 'DISCHARGED' ? 'bg-emerald-100 text-emerald-900' : p.status === 'HOSPITALIZED' ? 'bg-indigo-100 text-indigo-900' : p.status === 'ARCHIVED' ? 'bg-slate-100 text-slate-700' : 'bg-amber-100 text-amber-900'}`}>{STATUS_LABELS[p.status] ?? p.status}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
         )}
-      </AnimatePresence>
+      </Panel>
+
+      {canShare && activeShares.length > 0 && (
+        <Panel>
+          <h2 className="mb-4 flex items-center gap-2 text-lg font-bold"><Share2 size={18} className="text-emerald-700" aria-hidden /> Codes de transfert actifs</h2>
+          <ul className="divide-y divide-slate-100">
+            {activeShares.map(s => (
+              <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <div><p className="font-semibold">{fullName(s.patient)} <span className="ml-2 font-mono text-sm text-slate-700">{s.code}</span></p><p className="text-xs text-slate-600">Expire le {dateTime(s.expiresAt)} · créé par {s.createdByName}</p></div>
+                <Btn size="sm" variant="secondary" onClick={() => revoke(s.id)}><Link2Off size={15} aria-hidden /> Révoquer</Btn>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      )}
+
+      {selected && (
+        <section aria-label={`Dossier de ${fullName(selected)}`} className="print-area rounded-3xl border border-slate-200 bg-white p-5 shadow-xl sm:p-8">
+          <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <p className="text-sm text-slate-600">{clinic?.name} · Dossier {selected.fileNumber}</p>
+              <h2 className="text-2xl font-bold text-slate-900 sm:text-3xl">{fullName(selected)}</h2>
+              <p className="text-slate-700">{[selected.age != null && `${selected.age} ans`, selected.gender, selected.phone, selected.bloodGroup && `Groupe ${selected.bloodGroup}`].filter(Boolean).join(' · ')}</p>
+              <p className="text-sm text-slate-600">Créé le {date(selected.createdAt)}{selected.importedFrom ? ` · importé de ${selected.importedFrom}` : ''}</p>
+            </div>
+            <div className="no-print flex flex-wrap gap-2">
+              {canShare && <Btn variant="secondary" onClick={() => setShareFor(selected)}><Share2 size={16} aria-hidden /> Transférer</Btn>}
+              <Btn variant="secondary" onClick={printArea}><Printer size={16} aria-hidden /> Imprimer</Btn>
+              <Btn variant="ghost" onClick={() => setSelected(null)} aria-label="Fermer le dossier"><X size={18} aria-hidden /></Btn>
+            </div>
+          </div>
+          <AllergyBanner patient={selected} />
+          <div className="grid gap-8 lg:grid-cols-[1fr_1.5fr]">
+            <div className="space-y-6">
+              <div><h3 className="mb-3 font-semibold text-slate-800">Dernières constantes</h3><VitalsGrid vitals={selected.vitals} /></div>
+              {selected.emergencyContact && <p className="text-sm text-slate-700"><span className="font-semibold">Contact d'urgence : </span>{selected.emergencyContact}</p>}
+              {!!selected.invoices?.length && (
+                <div>
+                  <h3 className="mb-3 font-semibold text-slate-800">Facturation</h3>
+                  <ul className="space-y-2 text-sm">
+                    {selected.invoices.map((i: any) => (
+                      <li key={i.id} className="flex justify-between gap-3 rounded-xl bg-slate-50 px-3 py-2 ring-1 ring-slate-200">
+                        <span className="truncate text-slate-700" title={i.service}>{date(i.createdAt)} · {i.service}</span>
+                        <span className={`shrink-0 font-semibold ${i.status === 'paid' ? 'text-emerald-800' : i.status === 'pending' ? 'text-amber-800' : 'text-slate-500 line-through'}`}>{money(i.amount, currency)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+            <div><h3 className="mb-3 font-semibold text-slate-800">Historique clinique</h3><HistoryTimeline treatments={selected.treatments} /></div>
+          </div>
+        </section>
+      )}
+
+      <ShareModal patient={shareFor} open={!!shareFor} onClose={() => { setShareFor(null); load(); }} />
+      <ImportShareModal open={importOpen} onClose={() => setImportOpen(false)} onImported={load} />
     </div>
   );
 };
-
-function VitalItem({ label, value, icon }: any) {
-  return (
-    <div className="p-3 bg-white rounded-2xl border">
-      <div className="flex items-center gap-1 text-[9px] font-black text-slate-400 uppercase mb-1">
-        {icon} {label}
-      </div>
-      <p className="text-sm font-black text-slate-800">{value}</p>
-    </div>
-  );
-}

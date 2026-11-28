@@ -1,160 +1,146 @@
-import React from 'react';
-import { useAuth, UserRole } from '../store/AuthContext';
+import React, { useEffect, useState } from 'react';
+import { useAuth, type UserRole } from '../store/AuthContext';
 import {
-  Users,
-  Calendar,
-  Settings,
-  LogOut,
-  Search,
-  Plus,
-  Activity,
-  Clock,
-  ChevronRight,
-  Stethoscope,
-  ClipboardList,
-  FlaskConical,
-  Pill,
-  Wallet,
-  Scan,
-  LayoutDashboard,
-  Hospital,
-  Calculator,
-  History,
-  Scissors
+  LogOut, Search, Plus, Activity, Stethoscope, FlaskConical, Pill, Wallet, Scan, LayoutDashboard, BedDouble,
+  Calculator, History, Scissors, Menu, X, Sparkles,
 } from 'lucide-react';
-import { Button } from './ui/button';
+import { Logo } from './Logo';
+import { Link } from '../lib/router';
 
-interface ClinicLayoutProps {
-  children: React.ReactNode;
-}
+export const WORKSTATION_LABELS: Record<string, string> = {
+  admin: 'Administration', records: 'Archives patients', reception: 'Réception', nurse: 'Infirmerie', doctor: 'Consultation',
+  lab: 'Laboratoire', radiology: 'Radiologie', surgery: 'Bloc opératoire', pharmacy: 'Pharmacie', accounting: 'Comptabilité',
+  cashier: 'Caisse', hospitalization: 'Hospitalisation',
+};
 
-export const ClinicLayout: React.FC<ClinicLayoutProps> = ({ children }) => {
-  const { role, activeWorkstation, user, logout, setWorkstation } = useAuth();
+const MENU: { id: UserRole; icon: React.ElementType }[] = [
+  { id: 'admin', icon: LayoutDashboard },
+  { id: 'records', icon: History },
+  { id: 'reception', icon: Plus },
+  { id: 'nurse', icon: Activity },
+  { id: 'doctor', icon: Stethoscope },
+  { id: 'lab', icon: FlaskConical },
+  { id: 'radiology', icon: Scan },
+  { id: 'surgery', icon: Scissors },
+  { id: 'pharmacy', icon: Pill },
+  { id: 'hospitalization', icon: BedDouble },
+  { id: 'cashier', icon: Wallet },
+  { id: 'accounting', icon: Calculator },
+];
 
-  const menuItems: { role: UserRole | 'all' | 'records'; icon: React.ReactNode; label: string; id: UserRole }[] = [
-    { role: 'admin', icon: <LayoutDashboard size={20} />, label: 'Statistiques', id: 'admin' },
-    { role: 'records', icon: <History size={20} />, label: 'Archives Globales', id: 'records' },
-    { role: 'reception', icon: <Plus size={20} />, label: 'Réception', id: 'reception' },
-    { role: 'nurse', icon: <Activity size={20} />, label: 'Signes Vitaux', id: 'nurse' },
-    { role: 'doctor', icon: <Stethoscope size={20} />, label: 'Consultation', id: 'doctor' },
-    { role: 'lab', icon: <FlaskConical size={20} />, label: 'Laboratoire', id: 'lab' },
-    { role: 'radiology', icon: <Scan size={20} />, label: 'Radiologie', id: 'radiology' },
-    { role: 'surgery', icon: <Scissors size={20} />, label: 'Bloc Chirurgical', id: 'surgery' },
-    { role: 'pharmacy', icon: <Pill size={20} />, label: 'Pharmacie', id: 'pharmacy' },
-    { role: 'accounting', icon: <Calculator size={20} />, label: 'Comptabilité', id: 'accounting' },
-    { role: 'cashier', icon: <Wallet size={20} />, label: 'Caisse', id: 'cashier' },
-    { role: 'hospitalization', icon: <Hospital size={20} />, label: 'Hospitalisation', id: 'hospitalization' },
-  ];
+/** Postes ayant accès aux archives patients (en plus de leur propre poste). */
+const RECORDS_ROLES: UserRole[] = ['admin', 'doctor', 'reception'];
 
-  const filteredMenu = menuItems.filter(item => {
-    if (item.id === 'records') return role === 'admin' || role === 'doctor' || role === 'reception';
-    return item.role === 'all' || item.role === role || role === 'admin';
-  });
+export const ClinicLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { role, activeWorkstation, user, clinic, logout, setWorkstation, openRecordsWithQuery } = useAuth();
+  const [drawer, setDrawer] = useState(false);
+  const [q, setQ] = useState('');
 
-  const workstationLabels: Record<string, string> = {
-    reception: 'Réception',
-    nurse: 'Infirmerie',
-    doctor: 'Consultation',
-    lab: 'Laboratoire',
-    radiology: 'Radiologie',
-    surgery: 'Bloc Chirurgical',
-    pharmacy: 'Pharmacie',
-    accounting: 'Comptabilité',
-    cashier: 'Caisse',
-    hospitalization: 'Hospitalisation',
-    admin: 'Administration',
-    records: 'Archives'
-  };
+  const visible = MENU.filter(m => role === 'admin' || m.id === role || (m.id === 'records' && RECORDS_ROLES.includes(role!)));
+  const canSearch = RECORDS_ROLES.includes(role!);
+
+  useEffect(() => { setDrawer(false); }, [activeWorkstation]);
+  useEffect(() => {
+    document.body.style.overflow = drawer ? 'hidden' : '';
+    return () => { document.body.style.overflow = ''; };
+  }, [drawer]);
+
+  const nav = (
+    <nav aria-label="Postes de travail" className="flex-1 overflow-y-auto px-3 py-4">
+      <ul className="space-y-1">
+        {visible.map(({ id, icon: Icon }) => {
+          const on = activeWorkstation === id;
+          return (
+            <li key={id}>
+              <button
+                onClick={() => setWorkstation(id)}
+                aria-current={on ? 'page' : undefined}
+                className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-left text-sm font-semibold transition-colors ${on ? 'bg-emerald-700 text-white shadow-sm' : 'text-slate-700 hover:bg-emerald-50 hover:text-emerald-900'}`}
+              >
+                <Icon size={19} className={on ? 'text-white' : 'text-slate-500'} aria-hidden />
+                {WORKSTATION_LABELS[id]}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
+  );
+
+  const account = (
+    <div className="border-t border-slate-200 p-4">
+      <div className="mb-3 flex items-center gap-3 px-1">
+        <span className="grid size-9 shrink-0 place-items-center rounded-full bg-emerald-100 text-sm font-bold text-emerald-800" aria-hidden>
+          {(user?.displayName || user?.email || '?')[0]?.toUpperCase()}
+        </span>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-semibold text-slate-900">{user?.displayName || 'Utilisateur'}</p>
+          <p className="truncate text-xs text-slate-600">{WORKSTATION_LABELS[role || ''] ?? role}</p>
+        </div>
+      </div>
+      <button onClick={logout} className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-red-50 hover:text-red-700">
+        <LogOut size={18} aria-hidden /> Déconnexion
+      </button>
+    </div>
+  );
+
+  const brand = (
+    <div className="px-5 pb-2 pt-5">
+      <Logo size={34} withText />
+      <p className="mt-3 truncate text-sm font-semibold text-slate-800" title={clinic?.name}>{clinic?.name}</p>
+      <p className="font-mono text-xs text-slate-500">{clinic?.code}</p>
+    </div>
+  );
 
   return (
-    <div className="flex h-screen bg-white font-sans text-slate-900">
-      {/* Sidebar */}
-      <aside className="w-64 bg-slate-50 border-r border-slate-200 flex flex-col">
-        <div className="p-6 flex items-center gap-3">
-          <div className="size-10 bg-emerald-600 rounded-xl flex items-center justify-center text-white shadow-lg shadow-emerald-100">
-            <Stethoscope size={24} />
-          </div>
-          <span className="font-bold text-xl text-emerald-900 tracking-tight">ClinicFlow</span>
-        </div>
-        
-        <nav className="flex-1 px-4 py-4 space-y-1 overflow-y-auto">
-          {filteredMenu.map((item) => (
-            <NavItem 
-              key={item.id}
-              icon={item.icon} 
-              label={item.label} 
-              active={activeWorkstation === item.id} 
-              onClick={() => (role === 'admin' || (role === 'doctor' && item.id === 'records')) ? setWorkstation(item.id) : null}
-            />
-          ))}
-        </nav>
+    <div className="flex min-h-[100dvh] bg-slate-50 font-sans text-slate-900">
+      <a href="#poste" className="skip-link">Aller au contenu du poste</a>
 
-        <div className="p-4 border-t border-slate-200 bg-white">
-          <div className="flex items-center gap-3 px-2 mb-4">
-            <div className="size-8 rounded-full bg-emerald-100 flex items-center justify-center text-emerald-700 font-bold text-xs">
-              {user?.displayName?.[0] || user?.email?.[0]?.toUpperCase()}
-            </div>
-            <div className="min-w-0">
-              <p className="text-xs font-bold truncate">{user?.displayName || 'Utilisateur'}</p>
-              <p className="text-[10px] text-slate-500 uppercase">{role}</p>
-            </div>
-          </div>
-          <button 
-            onClick={() => logout()}
-            className="flex items-center gap-3 px-4 py-3 w-full text-slate-500 hover:bg-red-50 hover:text-red-600 rounded-xl transition-all font-medium group"
-          >
-            <LogOut size={18} className="group-hover:translate-x-1 transition-transform" />
-            <span>Déconnexion</span>
-          </button>
-        </div>
+      {/* Barre latérale (écrans larges) */}
+      <aside className="sticky top-0 hidden h-[100dvh] w-64 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
+        {brand}{nav}{account}
       </aside>
 
-      {/* Main Content */}
-      <main className="flex-1 flex flex-col overflow-hidden">
-        <header className="h-16 bg-white border-b border-slate-200 px-8 flex items-center justify-between sticky top-0 z-10">
-          <div className="flex items-center gap-4">
-            <h2 className="font-bold text-lg text-slate-800 uppercase italic tracking-tighter">
-              {workstationLabels[activeWorkstation || ''] || 'Session Active'}
-            </h2>
-          </div>
-          
-          <div className="flex items-center gap-4">
-            <div className="relative">
-               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" size={16} />
-               <input 
-                 type="text" 
-                 placeholder="Recherche rapide..." 
-                 className="bg-slate-100 border-none rounded-lg py-1.5 pl-9 pr-4 text-sm focus:ring-2 focus:ring-emerald-500 transition-all w-64"
-               />
-            </div>
-            <div className="size-8 rounded-full bg-emerald-500 flex items-center justify-center text-white ring-2 ring-emerald-50 ring-offset-2">
-              <Clock size={16} />
-            </div>
-          </div>
-        </header>
-
-        <div className="flex-1 overflow-y-auto p-8">
-          <div className="max-w-7xl mx-auto h-full">
-            {children}
-          </div>
+      {/* Tiroir (mobile / tablette) */}
+      {drawer && (
+        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu des postes">
+          <div className="absolute inset-0 bg-slate-950/40" onClick={() => setDrawer(false)} aria-hidden />
+          <aside className="absolute inset-y-0 left-0 flex w-[82%] max-w-xs flex-col bg-white shadow-2xl">
+            <button onClick={() => setDrawer(false)} className="absolute right-3 top-4 rounded-xl p-2 text-slate-600 hover:bg-slate-100" aria-label="Fermer le menu"><X size={20} aria-hidden /></button>
+            {brand}{nav}{account}
+          </aside>
         </div>
-      </main>
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        {clinic?.isDemo && (
+          <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 bg-amber-100 px-4 py-2 text-center text-sm text-amber-950">
+            <span className="inline-flex items-center gap-1.5 font-semibold"><Sparkles size={15} aria-hidden /> Clinique de démonstration</span>
+            <span>Données fictives, supprimées sous 7 jours.</span>
+            <Link to="/inscription" onClick={() => logout()} className="font-semibold underline underline-offset-4">Créer ma vraie clinique</Link>
+          </div>
+        )}
+        <header className="sticky top-0 z-30 flex h-16 items-center gap-3 border-b border-slate-200 bg-white/95 px-4 backdrop-blur sm:px-6 lg:px-8">
+          <button onClick={() => setDrawer(true)} className="rounded-xl p-2 text-slate-700 hover:bg-slate-100 lg:hidden" aria-label="Ouvrir le menu des postes" aria-expanded={drawer}>
+            <Menu size={22} aria-hidden />
+          </button>
+          <h1 className="truncate text-lg font-bold tracking-tight text-slate-900">{WORKSTATION_LABELS[activeWorkstation || ''] ?? 'Session active'}</h1>
+          {canSearch && (
+            <form
+              role="search"
+              className="relative ml-auto hidden w-72 sm:block"
+              onSubmit={e => { e.preventDefault(); if (q.trim()) { openRecordsWithQuery(q.trim()); setQ(''); } }}
+            >
+              <label htmlFor="global-search" className="sr-only">Rechercher un patient</label>
+              <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={16} aria-hidden />
+              <input id="global-search" value={q} onChange={e => setQ(e.target.value)} type="search" placeholder="Patient, téléphone, n° dossier…" className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm placeholder:text-slate-500 focus:border-emerald-600 focus:bg-white focus:outline-none focus:ring-4 focus:ring-emerald-600/15" />
+            </form>
+          )}
+        </header>
+        <main id="poste" className="flex-1 px-4 py-6 sm:px-6 lg:px-8 lg:py-8">
+          <div className="mx-auto max-w-7xl">{children}</div>
+        </main>
+      </div>
     </div>
   );
 };
-
-function NavItem({ icon, label, active = false, onClick }: { icon: React.ReactNode, label: string, active?: boolean, onClick?: () => void }) {
-  return (
-    <button 
-      onClick={onClick}
-      className={`flex items-center gap-3 px-4 py-2.5 rounded-lg transition-all font-semibold text-sm w-full text-left ${
-        active 
-          ? 'bg-emerald-600 text-white shadow-md shadow-emerald-200' 
-          : 'text-slate-600 hover:bg-emerald-50 hover:text-emerald-700'
-      }`}
-    >
-      <span className={active ? 'text-white' : 'text-slate-400'}>{icon}</span>
-      <span>{label}</span>
-    </button>
-  );
-}

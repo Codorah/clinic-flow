@@ -1,1357 +1,595 @@
-import React, { useState, useEffect } from 'react';
-import { useAuth } from '../../store/AuthContext';
-import { Button } from '../ui/button';
-import { Input } from '../ui/input';
-import { Label } from '../ui/label';
-import { Textarea } from '../ui/textarea';
-import { FlowGuide } from '../FlowGuide';
+import React, { useMemo, useState } from 'react';
 import {
-  FlaskConical,
-  Pill,
-  Wallet,
-  Hospital,
-  UserCheck,
-  Clock,
-  CheckCircle2,
-  DollarSign,
-  ClipboardCheck,
-  Receipt,
-  TrendingUp,
-  Scan,
-  Scissors,
-  AlertTriangle,
-  Printer,
-  Activity,
-  Heart
+  FlaskConical, Pill, Wallet, BedDouble, Clock, CheckCircle2, Receipt, TrendingUp, Scan, Scissors, AlertTriangle,
+  Printer, UserCheck, Plus, Minus, Download, Ban,
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'motion/react';
+import { useAuth } from '../../store/AuthContext';
+import { useToast } from '../../lib/toast';
+import { usePolling } from '../../lib/hooks';
+import { FlowGuide } from '../FlowGuide';
+import { Field, SelectField, TextAreaField, Btn, EmptyState } from '../ui/field';
+import { Modal } from '../ui/modal';
+import { QueueList, Panel, PatientHeader, StatCard, AllergyBanner, VitalsGrid, HistoryTimeline, type Patient } from './shared';
+import { STATUS_LABELS, dateTime, fullName, isToday, latestConsultation, money, startOfToday } from '../../lib/format';
+import { printArea } from '../../lib/print';
 
-interface Patient {
-  id: string;
-  firstName: string;
-  lastName: string;
-  status: string;
-  updatedAt?: string;
-  createdAt?: string;
-  treatments?: any[];
-  vitals?: any;
-}
+interface CatalogItem { id: string; name: string; price: number; category?: string; stock: number; minStock: number }
+interface Invoice { id: string; patientId: string; amount: number; status: string; service?: string; createdAt: string; paidAt?: string; updatedAt: string; patient?: { firstName: string; lastName: string; fileNumber?: string; status?: string } }
 
-interface Invoice {
-  id: string;
-  patientId: string;
-  amount: number;
-  status: string;
-  patientName?: string;
-  patient?: { firstName: string, lastName: string };
-  createdAt?: string;
-}
-
-// Laboratory Dashboard with split console
-export const LabDashboard: React.FC = () => {
-  const { apiFetch } = useAuth();
+/** Charge une file de patients (avec dossier complet) + le nombre de comptes rendus du jour. */
+function useStationQueue(status: string, treatmentType: string) {
+  const { api } = useAuth();
   const [queue, setQueue] = useState<Patient[]>([]);
-  const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
-  const [completedToday, setCompletedToday] = useState(0);
-  const [form, setForm] = useState({ testType: 'Bilan Sanguin', resultValue: '', severity: 'Normal', notes: '' });
-
-  const fetchQueue = async () => {
+  const [doneToday, setDoneToday] = useState(0);
+  const [loaded, setLoaded] = useState(false);
+  const load = async () => {
     try {
-      const res = await apiFetch('/api/patients');
-      const data = await res.json();
-      if (Array.isArray(data)) {
-        const labs = data.filter((p: any) => p.status === 'LAB_WAITING');
-        setQueue(labs);
-        
-        // Auto select if first time or selected patient is gone
-        if (labs.length > 0 && !selectedPatient) {
-          setSelectedPatient(labs[0]);
-        }
-
-        const todayStr = new Date().toDateString();
-        const completed = data.filter((p: any) => 
-          p.status !== 'LAB_WAITING' && 
-          p.status !== 'RECEPTION' &&
-          p.status !== 'NURSE_QUEUE' &&
-          p.status !== 'NURSE_CHECKING' &&
-          new Date(p.updatedAt || p.createdAt).toDateString() === todayStr
-        ).length;
-        setCompletedToday(completed);
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  useEffect(() => {
-    fetchQueue();
-    const interval = setInterval(fetchQueue, 5000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedPatient) return;
-
-    try {
-      // 1. Save Lab Treatment
-      await apiFetch('/api/treatments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          patientId: selectedPatient.id,
-          type: 'LAB_RESULT',
-          status: 'completed',
-          description: `Examen: ${form.testType} | Résultats: ${form.resultValue} | État: ${form.severity} | Notes: ${form.notes}`,
-          diagnosis: form.severity
-        })
-      });
-
-      // 2. Push patient back to Doctor
-      await apiFetch(`/api/patients/${selectedPatient.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'DOCTOR_QUEUE' })
-      });
-
-      setForm({ testType: 'Bilan Sanguin', resultValue: '', severity: 'Normal', notes: '' });
-      setSelectedPatient(null);
-      fetchQueue();
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  return (
-    <div className="space-y-8">
-      <FlowGuide currentStepId="secondary" />
-
-      {/* Lab Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm flex items-center gap-4">
-          <div className="size-12 bg-emerald-50 text-emerald-600 rounded-2xl flex items-center justify-center">
-            <Clock size={20} />
-          </div>
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Analyses en attente</p>
-            <p className="text-2xl font-black text-slate-800">{queue.length}</p>
-          </div>
-        </div>
-
-        <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm flex items-center gap-4">
-          <div className="size-12 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center">
-            <CheckCircle2 size={20} />
-          </div>
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Analyses terminées aujourd'hui</p>
-            <p className="text-2xl font-black text-slate-800">{completedToday}</p>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Queue side */}
-        <div className="lg:col-span-1 space-y-6">
-          <h3 className="font-bold text-xl text-slate-800 flex items-center gap-2"><FlaskConical className="text-emerald-600" /> File Laboratoire</h3>
-          <div className="space-y-4">
-            {queue.map(p => (
-              <motion.div 
-                key={p.id} 
-                layoutId={p.id}
-                onClick={() => setSelectedPatient(p)}
-                className={`p-5 rounded-3xl border cursor-pointer transition-all ${selectedPatient?.id === p.id ? 'bg-emerald-50/50 border-emerald-500 shadow-md' : 'bg-white border-slate-200 shadow-sm hover:border-emerald-300'}`}
-              >
-                <h4 className="font-bold text-slate-800">{p.firstName} {p.lastName}</h4>
-                <p className="text-xs text-slate-400 mt-1">ID: #{p.id.slice(0, 8)}</p>
-              </motion.div>
-            ))}
-            {queue.length === 0 && (
-              <div className="bg-slate-50 border-2 border-dashed border-slate-200 rounded-3xl p-12 text-center text-slate-400">
-                <CheckCircle2 className="mx-auto mb-2 opacity-20" size={40} />
-                <p className="text-sm font-medium">Aucun examen en attente</p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Console Side */}
-        <div className="lg:col-span-2">
-          <AnimatePresence mode="wait">
-            {selectedPatient ? (
-              <motion.div 
-                key={selectedPatient.id}
-                initial={{ opacity: 0, scale: 0.98 }} 
-                animate={{ opacity: 1, scale: 1 }} 
-                exit={{ opacity: 0, scale: 0.98 }}
-                className="bg-white p-8 rounded-[2rem] border border-emerald-100 shadow-xl relative overflow-hidden"
-              >
-                <div className="flex items-center gap-4 mb-8">
-                  <div className="size-16 bg-emerald-100 rounded-2xl flex items-center justify-center text-emerald-700">
-                    <FlaskConical size={32} />
-                  </div>
-                  <div>
-                    <h2 className="text-3xl font-black text-slate-800">{selectedPatient.firstName} {selectedPatient.lastName}</h2>
-                    <p className="text-emerald-600 font-semibold">Saisie des résultats d'examens</p>
-                  </div>
-                </div>
-
-                <form onSubmit={handleSubmit} className="space-y-6">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div className="space-y-2">
-                      <Label className="font-bold">Type d'Examen Requis</Label>
-                      <select 
-                        value={form.testType} 
-                        onChange={e => setForm({...form, testType: e.target.value})}
-                        className="w-full h-14 rounded-xl border border-slate-200 px-4 focus:outline-emerald-500 text-slate-700 bg-white"
-                      >
-                        <option>Bilan Sanguin (NFS)</option>
-                        <option>Glycémie à jeun</option>
-                        <option>Test de Paludisme (TDR)</option>
-                        <option>Analyse d'Urine (Urine Test)</option>
-                        <option>Groupe Sanguin / Rhésus</option>
-                      </select>
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label className="font-bold">État Clinique</Label>
-                      <select 
-                        value={form.severity} 
-                        onChange={e => setForm({...form, severity: e.target.value})}
-                        className="w-full h-14 rounded-xl border border-slate-200 px-4 focus:outline-emerald-500 text-slate-700 bg-white"
-                      >
-                        <option value="Normal">Normal (Indicateurs stables)</option>
-                        <option value="Anomalie Mineure">Anomalie Mineure</option>
-                        <option value="Alerte Critique">Alerte Critique / Élevé</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label className="font-bold">Valeurs & Mesures (ex: Glycémie = 1.10g/L)</Label>
-                    <Input 
-                      value={form.resultValue} 
-                      onChange={e => setForm({...form, resultValue: e.target.value})}
-                      placeholder="Indiquez les chiffres ou constats exacts..."
-                      required
-                      className="h-14 rounded-xl"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label className="font-bold">Observations complémentaires du Laborantin</Label>
-                    <Textarea 
-                      value={form.notes} 
-                      onChange={e => setForm({...form, notes: e.target.value})}
-                      placeholder="Remarques éventuelles sur la qualité du prélèvement..."
-                      className="rounded-xl min-h-[100px]"
-                    />
-                  </div>
-
-                  <Button className="w-full h-16 rounded-2xl bg-emerald-600 text-white font-black text-xl hover:bg-emerald-700 shadow-lg shadow-emerald-50">
-                    Enregistrer et Renvoyer au Médecin
-                  </Button>
-                </form>
-              </motion.div>
-            ) : (
-              <div className="h-[400px] flex flex-col items-center justify-center text-slate-400 bg-slate-50 rounded-[2rem] border-2 border-dashed border-slate-200 text-center">
-                <FlaskConical size={40} className="mb-4 opacity-20" />
-                <h3 className="text-xl font-bold">Aucun Patient Sélectionné</h3>
-              </div>
-            )}
-          </AnimatePresence>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-// Radiology Dashboard with split console
-export const RadiologyDashboard: React.FC = () => {
-  const { apiFetch } = useAuth();
-  const [queue, setQueue] = useState<Patient[]>([]);
-  const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
-  const [completedToday, setCompletedToday] = useState(0);
-  const [form, setForm] = useState({ scanType: 'Radiographie X-Ray', bodyPart: '', findings: '', conclusion: '' });
-
-  const fetchQueue = async () => {
-    try {
-      const res = await apiFetch('/api/patients');
-      const data = await res.json();
-      if (Array.isArray(data)) {
-        const rads = data.filter((p: any) => p.status === 'RADIOLOGY_WAITING');
-        setQueue(rads);
-        if (rads.length > 0 && !selectedPatient) {
-          setSelectedPatient(rads[0]);
-        }
-
-        const todayStr = new Date().toDateString();
-        const completed = data.filter((p: any) => 
-          p.status !== 'RADIOLOGY_WAITING' && 
-          p.status !== 'RECEPTION' &&
-          p.status !== 'NURSE_QUEUE' &&
-          p.status !== 'NURSE_CHECKING' &&
-          new Date(p.updatedAt || p.createdAt).toDateString() === todayStr
-        ).length;
-        setCompletedToday(completed);
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  useEffect(() => {
-    fetchQueue();
-    const interval = setInterval(fetchQueue, 5000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedPatient) return;
-
-    try {
-      await apiFetch('/api/treatments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          patientId: selectedPatient.id,
-          type: 'RADIOLOGY_REPORT',
-          status: 'completed',
-          description: `Radiologie: ${form.scanType} | Zone: ${form.bodyPart} | Constatations: ${form.findings} | Conclusion: ${form.conclusion}`
-        })
-      });
-
-      await apiFetch(`/api/patients/${selectedPatient.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'DOCTOR_QUEUE' })
-      });
-
-      setForm({ scanType: 'Radiographie X-Ray', bodyPart: '', findings: '', conclusion: '' });
-      setSelectedPatient(null);
-      fetchQueue();
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  return (
-    <div className="space-y-8">
-      <FlowGuide currentStepId="radiology" />
-
-      {/* Radiology Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm flex items-center gap-4">
-          <div className="size-12 bg-emerald-50 text-emerald-600 rounded-2xl flex items-center justify-center">
-            <Clock size={20} />
-          </div>
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Examens en attente</p>
-            <p className="text-2xl font-black text-slate-800">{queue.length}</p>
-          </div>
-        </div>
-
-        <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm flex items-center gap-4">
-          <div className="size-12 bg-purple-50 text-purple-600 rounded-2xl flex items-center justify-center">
-            <CheckCircle2 size={20} />
-          </div>
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Examens terminés aujourd'hui</p>
-            <p className="text-2xl font-black text-slate-800">{completedToday}</p>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <div className="lg:col-span-1 space-y-6">
-          <h3 className="font-bold text-xl text-slate-800 flex items-center gap-2"><Scan className="text-purple-600" /> Imagerie Médicale</h3>
-          <div className="space-y-4">
-            {queue.map(p => (
-              <motion.div 
-                key={p.id} 
-                layoutId={p.id}
-                onClick={() => setSelectedPatient(p)}
-                className={`p-5 rounded-3xl border cursor-pointer transition-all ${selectedPatient?.id === p.id ? 'bg-purple-50/50 border-purple-500 shadow-md' : 'bg-white border-slate-200 shadow-sm hover:border-purple-300'}`}
-              >
-                <h4 className="font-bold text-slate-800">{p.firstName} {p.lastName}</h4>
-                <p className="text-xs text-slate-400 mt-1">ID: #{p.id.slice(0, 8)}</p>
-              </motion.div>
-            ))}
-            {queue.length === 0 && (
-              <div className="bg-slate-50 border-2 border-dashed border-slate-200 rounded-3xl p-12 text-center text-slate-400">
-                <CheckCircle2 className="mx-auto mb-2 opacity-20" size={40} />
-                <p className="text-sm font-medium">Aucune demande active</p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="lg:col-span-2">
-          <AnimatePresence mode="wait">
-            {selectedPatient ? (
-              <motion.div 
-                key={selectedPatient.id}
-                initial={{ opacity: 0, scale: 0.98 }} 
-                animate={{ opacity: 1, scale: 1 }} 
-                exit={{ opacity: 0, scale: 0.98 }}
-                className="bg-white p-8 rounded-[2rem] border border-purple-100 shadow-xl relative overflow-hidden"
-              >
-                <div className="flex items-center gap-4 mb-8">
-                  <div className="size-16 bg-purple-100 rounded-2xl flex items-center justify-center text-purple-700">
-                    <Scan size={32} />
-                  </div>
-                  <div>
-                    <h2 className="text-3xl font-black text-slate-800">{selectedPatient.firstName} {selectedPatient.lastName}</h2>
-                    <p className="text-purple-600 font-semibold">Rédaction du rapport d'imagerie</p>
-                  </div>
-                </div>
-
-                <form onSubmit={handleSubmit} className="space-y-6">
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div className="space-y-2">
-                      <Label className="font-bold">Type d'Imagerie</Label>
-                      <select 
-                        value={form.scanType} 
-                        onChange={e => setForm({...form, scanType: e.target.value})}
-                        className="w-full h-14 rounded-xl border border-slate-200 px-4 focus:outline-purple-500 text-slate-700 bg-white"
-                      >
-                        <option>Radiographie Standard</option>
-                        <option>Échographie Abdominale / Pelvienne</option>
-                        <option>Scanner CT (Tomographie)</option>
-                        <option>IRM (Résonance Magnétique)</option>
-                      </select>
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label className="font-bold">Région Anatomique</Label>
-                      <Input 
-                        value={form.bodyPart} 
-                        onChange={e => setForm({...form, bodyPart: e.target.value})}
-                        placeholder="Ex: Poumon, Genou Gauche..."
-                        required
-                        className="h-14 rounded-xl"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label className="font-bold">Observations / Constatations radiologiques</Label>
-                    <Textarea 
-                      value={form.findings} 
-                      onChange={e => setForm({...form, findings: e.target.value})}
-                      placeholder="Décrivez les anomalies observées sur le cliché..."
-                      required
-                      className="rounded-xl min-h-[100px]"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label className="font-bold">Conclusion d'Imagerie</Label>
-                    <Textarea 
-                      value={form.conclusion} 
-                      onChange={e => setForm({...form, conclusion: e.target.value})}
-                      placeholder="Ex: Intégrité osseuse préservée, suspicion de foyer infectieux..."
-                      required
-                      className="rounded-xl min-h-[80px]"
-                    />
-                  </div>
-
-                  <Button className="w-full h-16 rounded-2xl bg-purple-600 text-white font-black text-xl hover:bg-purple-700 shadow-lg shadow-purple-50">
-                    Transmettre le Rapport au Médecin
-                  </Button>
-                </form>
-              </motion.div>
-            ) : (
-              <div className="h-[400px] flex flex-col items-center justify-center text-slate-400 bg-slate-50 rounded-[2rem] border-2 border-dashed border-slate-200 text-center">
-                <Scan size={40} className="mb-4 opacity-20" />
-                <h3 className="text-xl font-bold">Aucun Patient Sélectionné</h3>
-              </div>
-            )}
-          </AnimatePresence>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-// Pharmacy Dashboard with Prescription cross-check and live stock decrement
-export const PharmacyDashboard: React.FC = () => {
-  const { apiFetch } = useAuth();
-  const [queue, setQueue] = useState<Patient[]>([]);
-  const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
-  const [lowStockItems, setLowStockItems] = useState<any[]>([]);
-  const [catalogItems, setCatalogItems] = useState<any[]>([]);
-  const [dispensedItems, setDispensedItems] = useState<{ [key: string]: boolean }>({});
-
-  const fetchQueue = async () => {
-    try {
-      const [patientsRes, catalogRes] = await Promise.all([
-        apiFetch('/api/patients'),
-        apiFetch('/api/catalog')
+      const [q, done] = await Promise.all([
+        api<Patient[]>(`/api/patients?status=${status}`),
+        api<any[]>(`/api/treatments?type=${treatmentType}&since=${encodeURIComponent(startOfToday())}`),
       ]);
-      const data = await patientsRes.json();
-      const pharms = Array.isArray(data) ? data.filter((p: any) => p.status === 'PHARMACY_WAITING') : [];
-      setQueue(pharms);
-      if (pharms.length > 0 && !selectedPatient) {
-        setSelectedPatient(pharms[0]);
-      }
-
-      const catalogData = await catalogRes.json();
-      if (Array.isArray(catalogData)) {
-        setCatalogItems(catalogData);
-        setLowStockItems(catalogData.filter((item: any) => item.stock <= item.minStock));
-      }
-    } catch (e) {
-      console.error(e);
-    }
+      setQueue(q.reverse());
+      setDoneToday(done.length);
+    } catch { /* réessai */ } finally { setLoaded(true); }
   };
+  usePolling(load, 5000);
+  return { queue, doneToday, load, loaded };
+}
 
-  useEffect(() => {
-    fetchQueue();
-    const interval = setInterval(fetchQueue, 5000);
-    return () => clearInterval(interval);
-  }, []);
+/** Examens demandés par le médecin, filtrés sur une catégorie du catalogue. */
+function requestedExams(p: Patient | null, catalog: CatalogItem[], category: string) {
+  const presc = latestConsultation(p?.treatments)?.prescriptions?.toLowerCase() ?? '';
+  return catalog.filter(c => c.category === category && presc.includes(c.name.toLowerCase()));
+}
 
-  const handleDispense = async () => {
-    if (!selectedPatient) return;
+// ============================================================================
+// Laboratoire & Radiologie (même structure de poste)
+// ============================================================================
 
+function ExamStation({ kind }: { kind: 'lab' | 'radiology' }) {
+  const { api } = useAuth();
+  const { notify } = useToast();
+  const cfg = kind === 'lab'
+    ? { status: 'LAB_WAITING', type: 'LAB_RESULT', category: 'laboratoire', title: 'File du laboratoire', icon: FlaskConical, tone: 'bg-amber-100 text-amber-800' }
+    : { status: 'RADIOLOGY_WAITING', type: 'RADIOLOGY_REPORT', category: 'radiologie', title: "File d'imagerie", icon: Scan, tone: 'bg-violet-100 text-violet-800' };
+  const { queue, doneToday, load } = useStationQueue(cfg.status, cfg.type);
+  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [selId, setSelId] = useState<string | null>(null);
+  const [form, setForm] = useState({ exam: '', result: '', severity: 'Normal', notes: '', zone: '' });
+  const [busy, setBusy] = useState(false);
+  usePolling(() => { if (!catalog.length) api<CatalogItem[]>('/api/catalog').then(setCatalog).catch(() => {}); }, 60000);
+
+  const selected = queue.find(p => p.id === selId) ?? queue[0] ?? null;
+  const requested = requestedExams(selected, catalog, cfg.category);
+  const examOptions = catalog.filter(c => c.category === cfg.category);
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<any>) => setForm(f => ({ ...f, [k]: e.target.value }));
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected) return;
+    setBusy(true);
     try {
-      // Find matches between catalog and prescription
-      const latestConsultation = selectedPatient.treatments?.find(t => t.type === 'Consultation');
-      const prescriptionsText = latestConsultation?.prescriptions || '';
-
-      // Decrement stock for matched items in prescription text
-      for (const item of catalogItems) {
-        if (item.category === 'MEDICINE' && prescriptionsText.toLowerCase().includes(item.name.toLowerCase())) {
-          const currentStock = item.stock;
-          const newStock = Math.max(0, currentStock - 1);
-          await apiFetch(`/api/catalog/${item.id}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ stock: newStock })
-          });
-        }
-      }
-
-      // Complete patient step to Cashier Wait
-      await apiFetch(`/api/patients/${selectedPatient.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'CASHIER_WAITING' })
+      const exam = form.exam || requested[0]?.name || examOptions[0]?.name || 'Examen';
+      await api('/api/treatments', {
+        json: {
+          patientId: selected.id, type: cfg.type, status: 'completed', diagnosis: form.severity,
+          description: kind === 'lab'
+            ? `Examen : ${exam}\nRésultat : ${form.result}${form.notes ? `\nObservations : ${form.notes}` : ''}`
+            : `Imagerie : ${exam}${form.zone ? ` (${form.zone})` : ''}\nConstatations : ${form.result}${form.notes ? `\nConclusion : ${form.notes}` : ''}`,
+        },
       });
-
-      setSelectedPatient(null);
-      fetchQueue();
-    } catch (e) {
-      console.error(e);
-    }
+      await api(`/api/patients/${selected.id}`, { method: 'PUT', json: { status: 'DOCTOR_QUEUE' } });
+      notify(`Résultats de ${fullName(selected)} transmis au médecin`, 'success');
+      setForm({ exam: '', result: '', severity: 'Normal', notes: '', zone: '' });
+      setSelId(null);
+      load();
+    } catch (err: any) { notify(err.message, 'error'); }
+    finally { setBusy(false); }
   };
 
-  const getPrescriptionBreakdown = () => {
-    if (!selectedPatient) return [];
-    const latestConsultation = selectedPatient.treatments?.find(t => t.type === 'Consultation');
-    const prescriptionsText = latestConsultation?.prescriptions || '';
+  const Icon = cfg.icon;
+  return (
+    <div className="space-y-6">
+      <FlowGuide currentStepId={kind === 'lab' ? 'secondary' : 'radiology'} />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <StatCard label="En attente" value={queue.length} icon={<Clock size={20} />} tone="amber" />
+        <StatCard label="Terminés aujourd'hui" value={doneToday} icon={<CheckCircle2 size={20} />} />
+      </div>
+      <div className="grid gap-6 lg:grid-cols-[minmax(260px,1fr)_2fr]">
+        <QueueList title={cfg.title} icon={<Icon size={20} />} patients={queue} selectedId={selected?.id} onSelect={p => setSelId(p.id)} empty="Aucune demande en attente" />
+        {selected ? (
+          <Panel>
+            <PatientHeader patient={selected} subtitle={kind === 'lab' ? 'Saisie des résultats' : "Compte rendu d'imagerie"} icon={<Icon size={26} />} tone={cfg.tone} />
+            <AllergyBanner patient={selected} />
+            <div className="mb-6 rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200">
+              <p className="text-sm font-semibold text-slate-800">Demandé par le médecin</p>
+              {requested.length ? (
+                <ul className="mt-2 flex flex-wrap gap-2">{requested.map(r => <li key={r.id} className="rounded-lg bg-white px-2.5 py-1 text-sm font-semibold text-slate-800 ring-1 ring-slate-200">{r.name}</li>)}</ul>
+              ) : <p className="mt-1 text-sm text-slate-600">{latestConsultation(selected.treatments)?.diagnosis ? `Diagnostic : ${latestConsultation(selected.treatments)!.diagnosis}` : "Aucun examen précisé dans l'ordonnance."}</p>}
+            </div>
+            <form onSubmit={submit} className="grid gap-5 sm:grid-cols-2">
+              <SelectField label="Examen réalisé" value={form.exam || requested[0]?.name || ''} onChange={set('exam')}>
+                {examOptions.map(o => <option key={o.id} value={o.name}>{o.name}</option>)}
+                <option value="Autre examen">Autre examen</option>
+              </SelectField>
+              {kind === 'lab' ? (
+                <SelectField label="Interprétation" value={form.severity} onChange={set('severity')}>
+                  <option value="Normal">Normal</option><option value="Anomalie mineure">Anomalie mineure</option><option value="Alerte critique">Alerte critique</option>
+                </SelectField>
+              ) : <Field label="Région anatomique" value={form.zone} onChange={set('zone')} placeholder="Thorax, abdomen, genou gauche…" required />}
+              <TextAreaField className="sm:col-span-2" label={kind === 'lab' ? 'Résultats et valeurs' : 'Constatations'} required value={form.result} onChange={set('result')} placeholder={kind === 'lab' ? 'Ex. Glycémie : 1,10 g/L ; TDR : positif' : 'Description des images…'} />
+              <TextAreaField className="sm:col-span-2" label={kind === 'lab' ? 'Observations du laborantin' : 'Conclusion'} value={form.notes} onChange={set('notes')} required={kind === 'radiology'} />
+              {kind === 'radiology' && (
+                <SelectField label="Interprétation" value={form.severity} onChange={set('severity')}>
+                  <option value="Normal">Normal</option><option value="Anomalie mineure">Anomalie mineure</option><option value="Alerte critique">Alerte critique</option>
+                </SelectField>
+              )}
+              <Btn type="submit" size="lg" disabled={busy} className="sm:col-span-2">Enregistrer et renvoyer au médecin</Btn>
+            </form>
+          </Panel>
+        ) : <EmptyState icon={<Icon size={40} />} title="Aucun patient sélectionné" />}
+      </div>
+    </div>
+  );
+}
 
-    // Check catalog matches
-    return catalogItems.filter(item => 
-      prescriptionsText.toLowerCase().includes(item.name.toLowerCase())
-    );
+export const LabDashboard: React.FC = () => <ExamStation kind="lab" />;
+export const RadiologyDashboard: React.FC = () => <ExamStation kind="radiology" />;
+
+// ============================================================================
+// Pharmacie : ordonnance rapprochée du stock, délivrance atomique côté serveur
+// ============================================================================
+
+export const PharmacyDashboard: React.FC = () => {
+  const { api, clinic } = useAuth();
+  const { notify } = useToast();
+  const currency = clinic?.currency ?? 'FCFA';
+  const { queue, doneToday, load } = useStationQueue('PHARMACY_WAITING', 'PHARMACY_DISPENSE');
+  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [selId, setSelId] = useState<string | null>(null);
+  const [qty, setQty] = useState<Record<string, number>>({});
+  const [extra, setExtra] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const loadCatalog = () => api<CatalogItem[]>('/api/catalog').then(setCatalog).catch(() => {});
+  usePolling(loadCatalog, 15000);
+
+  const selected = queue.find(p => p.id === selId) ?? queue[0] ?? null;
+  const consult = latestConsultation(selected?.treatments);
+  const meds = catalog.filter(c => c.category === 'pharmacie');
+  const prescribed = requestedExams(selected, catalog, 'pharmacie');
+  const extras = meds.filter(m => extra.includes(m.id) && !prescribed.some(p => p.id === m.id));
+  const low = meds.filter(m => m.stock <= m.minStock);
+  const q = (id: string) => qty[id] ?? 1;
+
+  const pick = (p: Patient) => { setSelId(p.id); setQty({}); setExtra([]); };
+
+  const dispense = async () => {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      const items = [
+        ...prescribed.map(m => ({ catalogItemId: m.id, qty: q(m.id), bill: false })), // déjà facturé par le médecin
+        ...extras.map(m => ({ catalogItemId: m.id, qty: q(m.id), bill: true })),
+      ];
+      await api(`/api/patients/${selected.id}/dispense`, { json: { items } });
+      notify(`Ordonnance de ${fullName(selected)} délivrée, patient envoyé à la caisse`, 'success');
+      setSelId(null); setQty({}); setExtra([]);
+      load(); loadCatalog();
+    } catch (e: any) { notify(e.message, 'error'); }
+    finally { setBusy(false); }
   };
 
-  const latestConsultation = selectedPatient?.treatments?.find(t => t.type === 'Consultation');
-  const prescriptionMatches = getPrescriptionBreakdown();
+  const Line = ({ m, billed }: { m: CatalogItem; billed: boolean }) => (
+    <li className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white p-3 ring-1 ring-slate-200">
+      <div className="min-w-0">
+        <p className="font-semibold text-slate-900">{m.name}</p>
+        <p className="text-sm text-slate-600">{money(m.price, currency)} · {billed ? 'déjà facturé' : 'ajouté à la facture'} · <span className={m.stock <= m.minStock ? 'font-semibold text-red-700' : 'text-emerald-800'}>{m.stock} en stock</span></p>
+      </div>
+      <div className="flex items-center gap-2" role="group" aria-label={`Quantité de ${m.name}`}>
+        <button onClick={() => setQty(s => ({ ...s, [m.id]: Math.max(0, q(m.id) - 1) }))} className="grid size-9 place-items-center rounded-lg ring-1 ring-slate-300 hover:bg-slate-50" aria-label="Diminuer"><Minus size={16} aria-hidden /></button>
+        <span className="w-8 text-center font-bold tabular-nums" aria-live="polite">{q(m.id)}</span>
+        <button onClick={() => setQty(s => ({ ...s, [m.id]: Math.min(m.stock, q(m.id) + 1) }))} className="grid size-9 place-items-center rounded-lg ring-1 ring-slate-300 hover:bg-slate-50" aria-label="Augmenter"><Plus size={16} aria-hidden /></button>
+      </div>
+    </li>
+  );
 
   return (
-    <div className="space-y-8">
-      <FlowGuide currentStepId="secondary" />
-
-      {/* Low stock alerts panel */}
-      {lowStockItems.length > 0 && (
-        <div className="p-6 bg-red-50 border border-red-200 rounded-3xl text-red-800 space-y-2 shadow-sm">
-          <h4 className="font-black text-sm uppercase tracking-wider flex items-center gap-2">
-            ⚠️ Alerte Rupture de Stock Médicaments
-          </h4>
-          <p className="text-xs text-red-600 font-medium">Les articles suivants ont atteint ou dépassé leur seuil d'alerte :</p>
-          <div className="flex flex-wrap gap-2 pt-2">
-            {lowStockItems.map(item => (
-              <span key={item.id} className="px-3 py-1 bg-red-100 border border-red-200 text-red-700 rounded-xl text-[10px] font-black uppercase">
-                {item.name} ({item.stock} restants)
-              </span>
-            ))}
-          </div>
+    <div className="space-y-6">
+      <FlowGuide currentStepId="pharmacy" />
+      {low.length > 0 && (
+        <div role="status" className="rounded-2xl bg-red-50 p-4 ring-1 ring-red-200">
+          <p className="flex items-center gap-2 font-semibold text-red-900"><AlertTriangle size={18} aria-hidden /> {low.length} médicament(s) sous le seuil d'alerte</p>
+          <ul className="mt-2 flex flex-wrap gap-2">{low.map(m => <li key={m.id} className="rounded-lg bg-white px-2.5 py-1 text-sm font-semibold text-red-800 ring-1 ring-red-200">{m.name} : {m.stock}</li>)}</ul>
         </div>
       )}
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <div className="lg:col-span-1 space-y-6">
-          <h3 className="font-bold text-xl text-slate-800 flex items-center gap-2"><Pill className="text-emerald-600" /> Prescriptions Attente</h3>
-          <div className="space-y-4">
-            {queue.map(p => (
-              <motion.div 
-                key={p.id} 
-                layoutId={p.id}
-                onClick={() => setSelectedPatient(p)}
-                className={`p-5 rounded-3xl border cursor-pointer transition-all ${selectedPatient?.id === p.id ? 'bg-emerald-50/50 border-emerald-500 shadow-md' : 'bg-white border-slate-200 shadow-sm hover:border-emerald-300'}`}
-              >
-                <h4 className="font-bold text-slate-800">{p.firstName} {p.lastName}</h4>
-                <p className="text-xs text-slate-400 mt-1">ID: #{p.id.slice(0, 8)}</p>
-              </motion.div>
-            ))}
-            {queue.length === 0 && (
-              <div className="bg-slate-50 border-2 border-dashed border-slate-200 rounded-3xl p-12 text-center text-slate-400">
-                <CheckCircle2 className="mx-auto mb-2 opacity-20" size={40} />
-                <p className="text-sm font-medium">Aucune ordonnance à délivrer</p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="lg:col-span-2">
-          <AnimatePresence mode="wait">
-            {selectedPatient ? (
-              <motion.div 
-                key={selectedPatient.id}
-                initial={{ opacity: 0, scale: 0.98 }} 
-                animate={{ opacity: 1, scale: 1 }} 
-                exit={{ opacity: 0, scale: 0.98 }}
-                className="bg-white p-8 rounded-[2rem] border border-emerald-100 shadow-xl relative overflow-hidden"
-              >
-                <div className="flex items-center gap-4 mb-8">
-                  <div className="size-16 bg-emerald-100 rounded-2xl flex items-center justify-center text-emerald-700">
-                    <Pill size={32} />
-                  </div>
-                  <div>
-                    <h2 className="text-3xl font-black text-slate-800">{selectedPatient.firstName} {selectedPatient.lastName}</h2>
-                    <p className="text-emerald-600 font-semibold">Ordonnance rédigée par le médecin</p>
-                  </div>
-                </div>
-
-                <div className="space-y-6">
-                  <div className="p-6 bg-slate-50 border border-slate-200 rounded-2xl space-y-2">
-                    <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">Prescription Médecin</p>
-                    <p className="text-slate-700 whitespace-pre-line text-sm leading-relaxed italic">
-                      "{latestConsultation?.prescriptions || 'Aucune consigne médicamenteuse trouvée.'}"
-                    </p>
-                  </div>
-
-                  <div className="space-y-4">
-                    <h4 className="font-bold text-sm text-slate-600">Cross-référence Inventaire</h4>
-                    {prescriptionMatches.length > 0 ? (
-                      <div className="space-y-3">
-                        {prescriptionMatches.map(item => (
-                          <div key={item.id} className="flex justify-between items-center p-4 border border-slate-200 rounded-xl bg-white shadow-sm">
-                            <div>
-                              <p className="font-bold text-slate-800">{item.name}</p>
-                              <p className="text-xs text-slate-500">Tarif : {item.price.toLocaleString()} FCFA</p>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              {item.stock <= item.minStock ? (
-                                <span className="bg-red-100 text-red-700 text-[10px] font-black uppercase px-2 py-1 rounded-lg">Rupture / Faible ({item.stock})</span>
-                              ) : (
-                                <span className="bg-emerald-100 text-emerald-700 text-[10px] font-black uppercase px-2 py-1 rounded-lg">Disponible ({item.stock})</span>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-xs text-slate-400 italic">Aucune correspondance trouvée dans le catalogue clinique.</p>
-                    )}
-                  </div>
-
-                  <Button 
-                    onClick={handleDispense}
-                    className="w-full h-16 rounded-2xl bg-emerald-600 text-white font-black text-xl hover:bg-emerald-700 shadow-lg shadow-emerald-50"
-                  >
-                    Délivrer & Mettre à jour les stocks
-                  </Button>
-                </div>
-              </motion.div>
-            ) : (
-              <div className="h-[400px] flex flex-col items-center justify-center text-slate-400 bg-slate-50 rounded-[2rem] border-2 border-dashed border-slate-200 text-center">
-                <Pill size={40} className="mb-4 opacity-20" />
-                <h3 className="text-xl font-bold">Aucun Patient Sélectionné</h3>
-              </div>
-            )}
-          </AnimatePresence>
-        </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <StatCard label="Ordonnances en attente" value={queue.length} icon={<Clock size={20} />} tone="amber" />
+        <StatCard label="Délivrées aujourd'hui" value={doneToday} icon={<CheckCircle2 size={20} />} />
+      </div>
+      <div className="grid gap-6 lg:grid-cols-[minmax(260px,1fr)_2fr]">
+        <QueueList title="Ordonnances" icon={<Pill size={20} />} patients={queue} selectedId={selected?.id} onSelect={pick} empty="Aucune ordonnance à délivrer" />
+        {selected ? (
+          <Panel>
+            <PatientHeader patient={selected} subtitle="Délivrance" icon={<Pill size={26} />} tone="bg-fuchsia-100 text-fuchsia-800" />
+            <AllergyBanner patient={selected} />
+            <div className="mb-6 rounded-2xl bg-slate-50 p-4 ring-1 ring-slate-200">
+              <p className="text-sm font-semibold text-slate-800">Ordonnance du médecin</p>
+              <p className="mt-1 text-slate-800">{consult?.prescriptions || 'Aucune prescription enregistrée.'}</p>
+              {consult?.description && <p className="mt-2 whitespace-pre-line text-sm text-slate-700">{consult.description}</p>}
+            </div>
+            <h3 className="mb-3 text-sm font-semibold text-slate-800">Médicaments à délivrer</h3>
+            {prescribed.length || extras.length ? (
+              <ul className="space-y-2">
+                {prescribed.map(m => <Line key={m.id} m={m} billed />)}
+                {extras.map(m => <Line key={m.id} m={m} billed={false} />)}
+              </ul>
+            ) : <p className="text-sm text-slate-600">Aucun médicament du catalogue n'a été reconnu dans l'ordonnance.</p>}
+            <div className="mt-4">
+              <SelectField label="Ajouter un médicament (facturé en supplément)" value="" onChange={e => e.target.value && setExtra(x => [...x, e.target.value])}>
+                <option value="">Choisir…</option>
+                {meds.filter(m => !prescribed.some(p => p.id === m.id) && !extra.includes(m.id)).map(m => <option key={m.id} value={m.id} disabled={m.stock <= 0}>{m.name} ({m.stock} en stock)</option>)}
+              </SelectField>
+            </div>
+            <Btn size="lg" className="mt-6 w-full" disabled={busy} onClick={dispense}>{busy ? 'Délivrance…' : 'Délivrer et envoyer à la caisse'}</Btn>
+          </Panel>
+        ) : <EmptyState icon={<Pill size={40} />} title="Aucune ordonnance sélectionnée" />}
       </div>
     </div>
   );
 };
 
-// Cashier / Billing Dashboard with printable receipts and invoice details
+// ============================================================================
+// Caisse : encaissement côté serveur, reçu imprimable
+// ============================================================================
+
 export const CashierDashboard: React.FC = () => {
-  const { apiFetch } = useAuth();
+  const { api, clinic } = useAuth();
+  const { notify } = useToast();
+  const currency = clinic?.currency ?? 'FCFA';
   const [invoices, setInvoices] = useState<Invoice[]>([]);
-  const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
-  const [recentPaid, setRecentPaid] = useState<Invoice[]>([]);
-  const [revenueToday, setRevenueToday] = useState(0);
-  const [pendingRevenue, setPendingRevenue] = useState(0);
-  const [showReceiptModal, setShowReceiptModal] = useState(false);
+  const [selId, setSelId] = useState<string | null>(null);
+  const [receipt, setReceipt] = useState<Invoice | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  const fetchInvoices = async () => {
-    try {
-      const res = await apiFetch('/api/invoices');
-      const data = await res.json();
-      if (Array.isArray(data)) {
-        const pends = data.filter((inv: any) => inv.status === 'pending');
-        setInvoices(pends);
-        if (pends.length > 0 && !selectedInvoice) {
-          setSelectedInvoice(pends[0]);
-        }
+  const load = () => api<Invoice[]>('/api/invoices?status=pending,paid').then(setInvoices).catch(() => {});
+  usePolling(load, 5000);
 
-        const todayStr = new Date().toDateString();
-        const paidToday = data.filter((inv: any) => 
-          inv.status === 'paid' && 
-          new Date(inv.updatedAt || inv.createdAt).toDateString() === todayStr
-        );
-        setRecentPaid(paidToday);
-        setRevenueToday(paidToday.reduce((acc, inv) => acc + inv.amount, 0));
-
-        const pending = pends.reduce((acc, inv) => acc + inv.amount, 0);
-        setPendingRevenue(pending);
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  useEffect(() => {
-    fetchInvoices();
-    const interval = setInterval(fetchInvoices, 5000);
-    return () => clearInterval(interval);
-  }, []);
+  const pending = invoices.filter(i => i.status === 'pending').reverse();
+  const paidToday = invoices.filter(i => i.status === 'paid' && isToday(i.paidAt ?? i.updatedAt));
+  const selected = pending.find(i => i.id === selId) ?? pending[0] ?? null;
 
   const pay = async (inv: Invoice) => {
+    setBusy(true);
     try {
-      await apiFetch(`/api/invoices/${inv.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'paid' })
-      });
-      await apiFetch(`/api/patients/${inv.patientId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'DISCHARGED' })
-      });
-      setShowReceiptModal(true);
-      fetchInvoices();
-    } catch (e) {
-      console.error(e);
-    }
+      const r = await api<{ discharged: boolean; remaining: number }>(`/api/invoices/${inv.id}/pay`, { method: 'POST' });
+      setReceipt({ ...inv, status: 'paid', paidAt: new Date().toISOString() });
+      notify(r.discharged ? 'Paiement enregistré, sortie du patient validée' : r.remaining ? `Paiement enregistré. ${r.remaining} autre(s) facture(s) en attente pour ce patient.` : 'Paiement enregistré', 'success');
+      setSelId(null);
+      load();
+    } catch (e: any) { notify(e.message, 'error'); }
+    finally { setBusy(false); }
+  };
+
+  const cancel = async (inv: Invoice) => {
+    const reason = window.prompt("Motif de l'annulation de cette facture :");
+    if (reason === null) return;
+    try { await api(`/api/invoices/${inv.id}/cancel`, { json: { reason } }); notify('Facture annulée', 'success'); load(); }
+    catch (e: any) { notify(e.message, 'error'); }
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <FlowGuide currentStepId="billing" />
-      
-      {/* Cashier KPIs */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm flex items-center gap-4">
-          <div className="size-12 bg-emerald-50 text-emerald-600 rounded-2xl flex items-center justify-center">
-            <DollarSign size={20} />
-          </div>
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Recette du Jour</p>
-            <p className="text-2xl font-black text-slate-800">{revenueToday.toLocaleString()} FCFA</p>
-          </div>
-        </div>
-
-        <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm flex items-center gap-4">
-          <div className="size-12 bg-amber-50 text-amber-600 rounded-2xl flex items-center justify-center">
-            <Clock size={20} />
-          </div>
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Encours Factures</p>
-            <p className="text-2xl font-black text-slate-800">{pendingRevenue.toLocaleString()} FCFA</p>
-          </div>
-        </div>
-
-        <div className="bg-white p-6 rounded-3xl border border-slate-200 shadow-sm flex items-center gap-4">
-          <div className="size-12 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center">
-            <Receipt size={20} />
-          </div>
-          <div>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Factures en attente</p>
-            <p className="text-2xl font-black text-slate-800">{invoices.length}</p>
-          </div>
-        </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <StatCard label="Recette du jour" value={money(paidToday.reduce((s, i) => s + i.amount, 0), currency)} icon={<Wallet size={20} />} />
+        <StatCard label="Encours" value={money(pending.reduce((s, i) => s + i.amount, 0), currency)} icon={<Clock size={20} />} tone="amber" />
+        <StatCard label="Factures en attente" value={pending.length} icon={<Receipt size={20} />} tone="sky" />
+      </div>
+      <div className="grid gap-6 lg:grid-cols-[minmax(260px,1fr)_2fr]">
+        <section aria-label="Factures en attente" className="space-y-4">
+          <h2 className="flex items-center gap-2 text-lg font-bold"><Receipt size={20} className="text-emerald-700" aria-hidden /> Factures en attente</h2>
+          {pending.length === 0 ? <EmptyState icon={<CheckCircle2 size={36} />} title="Tout est réglé" /> : (
+            <ul className="space-y-3">
+              {pending.map(inv => (
+                <li key={inv.id}>
+                  <button onClick={() => setSelId(inv.id)} aria-pressed={selected?.id === inv.id} className={`w-full rounded-2xl border p-4 text-left ${selected?.id === inv.id ? 'border-emerald-600 bg-emerald-50/60' : 'border-slate-200 bg-white hover:border-emerald-300'}`}>
+                    <p className="font-semibold text-slate-900">{fullName(inv.patient)}</p>
+                    <p className="text-sm font-semibold text-emerald-800">{money(inv.amount, currency)}</p>
+                    {inv.patient?.status && inv.patient.status !== 'CASHIER_WAITING' && <p className="text-xs text-slate-600">Patient actuellement : {STATUS_LABELS[inv.patient.status] ?? inv.patient.status}</p>}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        {selected ? (
+          <Panel>
+            <div className="mb-6 flex items-center gap-4">
+              <span className="grid size-14 place-items-center rounded-2xl bg-emerald-100 text-emerald-800" aria-hidden><Receipt size={26} /></span>
+              <div><h2 className="text-2xl font-bold">{fullName(selected.patient)}</h2><p className="text-sm text-slate-600">Facture du {dateTime(selected.createdAt)} · {selected.patient?.fileNumber}</p></div>
+            </div>
+            <dl className="space-y-3 rounded-2xl bg-slate-50 p-5 ring-1 ring-slate-200">
+              <div className="flex justify-between gap-4 text-sm"><dt className="text-slate-600">Prestations</dt><dd className="text-right font-semibold text-slate-900">{selected.service || 'Prestations cliniques'}</dd></div>
+              <div className="flex justify-between border-t border-dashed border-slate-300 pt-3 text-xl font-bold"><dt>Total</dt><dd className="text-emerald-800">{money(selected.amount, currency)}</dd></div>
+            </dl>
+            {selected.patient?.status && selected.patient.status !== 'CASHIER_WAITING' && (
+              <p className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-950 ring-1 ring-amber-200">Le patient est encore au poste « {STATUS_LABELS[selected.patient.status] ?? selected.patient.status} ». Le paiement est possible, mais sa sortie ne sera validée qu'à la fin de son parcours.</p>
+            )}
+            <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+              <Btn size="lg" className="flex-1" disabled={busy} onClick={() => pay(selected)}>{busy ? 'Enregistrement…' : 'Encaisser et éditer le reçu'}</Btn>
+              <Btn size="lg" variant="secondary" onClick={() => cancel(selected)}><Ban size={16} aria-hidden /> Annuler la facture</Btn>
+            </div>
+          </Panel>
+        ) : <EmptyState icon={<Receipt size={40} />} title="Sélectionnez une facture" />}
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <div className="lg:col-span-1 space-y-6">
-          <h3 className="font-bold text-xl text-slate-800 flex items-center gap-2"><Receipt className="text-emerald-600" /> Factures Impayées</h3>
-          <div className="space-y-4">
-            {invoices.map(inv => (
-              <motion.div 
-                key={inv.id} 
-                layoutId={inv.id}
-                onClick={() => setSelectedInvoice(inv)}
-                className={`p-5 rounded-3xl border cursor-pointer transition-all ${selectedInvoice?.id === inv.id ? 'bg-emerald-50/50 border-emerald-500 shadow-md' : 'bg-white border-slate-200 shadow-sm hover:border-emerald-300'}`}
-              >
-                <h4 className="font-bold text-slate-800">{inv.patient ? `${inv.patient.firstName} ${inv.patient.lastName}` : 'Patient Inconnu'}</h4>
-                <p className="text-xs text-emerald-700 font-bold mt-1">{inv.amount.toLocaleString()} FCFA</p>
-              </motion.div>
+      <Panel>
+        <h2 className="mb-4 text-lg font-bold">Encaissements du jour</h2>
+        {paidToday.length === 0 ? <p className="text-sm text-slate-600">Aucun encaissement aujourd'hui.</p> : (
+          <ul className="divide-y divide-slate-100">
+            {paidToday.map(inv => (
+              <li key={inv.id} className="flex items-center justify-between gap-3 py-3">
+                <div><p className="font-semibold">{fullName(inv.patient)}</p><p className="text-xs text-slate-600">{dateTime(inv.paidAt ?? inv.updatedAt)}</p></div>
+                <div className="flex items-center gap-3"><p className="font-bold tabular-nums">{money(inv.amount, currency)}</p><Btn size="sm" variant="ghost" onClick={() => setReceipt(inv)} aria-label={`Réimprimer le reçu de ${fullName(inv.patient)}`}><Printer size={15} aria-hidden /></Btn></div>
+              </li>
             ))}
-            {invoices.length === 0 && (
-              <div className="bg-slate-50 border-2 border-dashed border-slate-200 rounded-3xl p-12 text-center text-slate-400">
-                <CheckCircle2 className="mx-auto mb-2 opacity-20" size={40} />
-                <p className="text-sm font-medium">Tout est en règle</p>
+          </ul>
+        )}
+      </Panel>
+
+      <Modal open={!!receipt} onClose={() => setReceipt(null)} title="Reçu de caisse" size="sm">
+        {receipt && (
+          <div>
+            <div className="print-area rounded-2xl p-2 text-sm">
+              <div className="text-center">
+                <p className="text-lg font-bold">{clinic?.name}</p>
+                {(clinic?.city || clinic?.phone) && <p className="text-slate-600">{[clinic?.city, clinic?.phone].filter(Boolean).join(' · ')}</p>}
+                <p className="mt-1 text-xs text-slate-500">Reçu n° {receipt.id.slice(-8).toUpperCase()}</p>
               </div>
-            )}
-          </div>
-        </div>
-
-        <div className="lg:col-span-2">
-          <AnimatePresence mode="wait">
-            {selectedInvoice ? (
-              <motion.div 
-                key={selectedInvoice.id}
-                initial={{ opacity: 0, scale: 0.98 }} 
-                animate={{ opacity: 1, scale: 1 }} 
-                exit={{ opacity: 0, scale: 0.98 }}
-                className="bg-white p-8 rounded-[2rem] border border-emerald-100 shadow-xl relative overflow-hidden"
-              >
-                <div className="flex items-center gap-4 mb-8">
-                  <div className="size-16 bg-emerald-100 rounded-2xl flex items-center justify-center text-emerald-700">
-                    <Receipt size={32} />
-                  </div>
-                  <div>
-                    <h2 className="text-3xl font-black text-slate-800">{selectedInvoice.patient ? `${selectedInvoice.patient.firstName} ${selectedInvoice.patient.lastName}` : 'Inconnu'}</h2>
-                    <p className="text-emerald-600 font-semibold">Caisse & Règlement de la facture #{selectedInvoice.id.slice(0, 8)}</p>
-                  </div>
-                </div>
-
-                <div className="space-y-6">
-                  <div className="bg-slate-50 p-6 rounded-2xl space-y-4">
-                    <div className="flex justify-between border-b border-slate-200 pb-3">
-                      <span className="text-xs text-slate-400 font-bold uppercase tracking-wider">Prestation</span>
-                      <span className="text-xs text-slate-400 font-bold uppercase tracking-wider">Montant</span>
-                    </div>
-                    <div className="flex justify-between items-center text-sm font-semibold text-slate-700">
-                      <span>Prestations Cliniques Globales (Consultation, actes ou prescriptions)</span>
-                      <span>{selectedInvoice.amount.toLocaleString()} FCFA</span>
-                    </div>
-                    <div className="flex justify-between items-center text-xl font-black text-slate-800 pt-4 border-t border-dashed border-slate-200">
-                      <span>Total</span>
-                      <span className="text-emerald-700">{selectedInvoice.amount.toLocaleString()} FCFA</span>
-                    </div>
-                  </div>
-
-                  <Button 
-                    onClick={() => pay(selectedInvoice)}
-                    className="w-full h-16 rounded-2xl bg-emerald-600 text-white font-black text-xl hover:bg-emerald-700 shadow-lg shadow-emerald-50"
-                  >
-                    Confirmer le Règlement & Imprimer le Reçu
-                  </Button>
-                </div>
-              </motion.div>
-            ) : (
-              <div className="h-[400px] flex flex-col items-center justify-center text-slate-400 bg-slate-50 rounded-[2rem] border-2 border-dashed border-slate-200 text-center">
-                <Receipt size={40} className="mb-4 opacity-20" />
-                <h3 className="text-xl font-bold">Sélectionnez une facture</h3>
-              </div>
-            )}
-          </AnimatePresence>
-        </div>
-      </div>
-
-      {/* Transaction History */}
-      <div className="bg-white p-8 rounded-3xl border border-slate-200">
-        <h3 className="text-xl font-bold mb-6 flex items-center gap-2"><CheckCircle2 className="text-emerald-600" /> Historique Récent des Encaissements</h3>
-        {recentPaid.length === 0 ? (
-          <p className="text-xs text-slate-400 italic">Aucun encaissement réalisé aujourd'hui.</p>
-        ) : (
-          <div className="space-y-3">
-            {recentPaid.map(inv => (
-              <div key={inv.id} className="flex justify-between items-center p-4 bg-slate-50 rounded-2xl border border-slate-100">
-                <div className="flex items-center gap-3">
-                  <div className="size-8 bg-emerald-100 text-emerald-600 rounded-lg flex items-center justify-center">
-                    <CheckCircle2 size={16} />
-                  </div>
-                  <div>
-                    <p className="font-bold text-slate-800">{inv.patient ? `${inv.patient.firstName} ${inv.patient.lastName}` : 'Inconnu'}</p>
-                    <p className="text-[10px] text-slate-400">Facture #{inv.id.slice(0, 8)}</p>
-                  </div>
-                </div>
-                <p className="font-black text-slate-800">{inv.amount.toLocaleString()} FCFA</p>
-              </div>
-            ))}
+              <div className="my-4 border-t border-dashed border-slate-300" />
+              <dl className="space-y-2">
+                <div className="flex justify-between gap-3"><dt className="text-slate-600">Patient</dt><dd className="font-semibold">{fullName(receipt.patient)}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-slate-600">Dossier</dt><dd>{receipt.patient?.fileNumber}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-slate-600">Date</dt><dd>{dateTime(receipt.paidAt ?? new Date())}</dd></div>
+                <div className="flex justify-between gap-3"><dt className="text-slate-600">Prestations</dt><dd className="text-right">{receipt.service || 'Prestations cliniques'}</dd></div>
+              </dl>
+              <div className="my-4 border-t border-dashed border-slate-300" />
+              <div className="flex justify-between text-base font-bold"><span>Montant payé</span><span>{money(receipt.amount, currency)}</span></div>
+              <p className="mt-4 text-center text-xs text-slate-500">Merci de votre confiance.</p>
+            </div>
+            <Btn className="mt-6 w-full" size="lg" variant="dark" onClick={printArea}><Printer size={18} aria-hidden /> Imprimer</Btn>
           </div>
         )}
-      </div>
-
-      {/* Receipt Modal Mockup */}
-      {showReceiptModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <motion.div 
-            initial={{ scale: 0.9, opacity: 0 }} 
-            animate={{ scale: 1, opacity: 1 }}
-            className="bg-white max-w-sm w-full p-8 rounded-3xl shadow-2xl space-y-6 relative border border-slate-100"
-          >
-            <div className="text-center space-y-2">
-              <h3 className="font-black text-2xl text-slate-800">ClinicFlow</h3>
-              <p className="text-xs text-slate-400">Reçu de Caisse Officiel</p>
-              <div className="h-0.5 w-full border-t-2 border-dashed border-slate-200 my-4" />
-            </div>
-
-            <div className="space-y-4 text-xs font-semibold text-slate-600">
-              <div className="flex justify-between"><span>Patient :</span><span className="text-slate-800 font-bold">{selectedInvoice?.patient ? `${selectedInvoice.patient.firstName} ${selectedInvoice.patient.lastName}` : 'Inconnu'}</span></div>
-              <div className="flex justify-between"><span>Date :</span><span>{new Date().toLocaleString()}</span></div>
-              <div className="flex justify-between"><span>Statut :</span><span className="text-emerald-600 font-bold">PAYÉ</span></div>
-              <div className="flex justify-between text-base font-black text-slate-800 pt-4 border-t border-dashed border-slate-200">
-                <span>Montant perçu :</span>
-                <span>{selectedInvoice?.amount.toLocaleString()} FCFA</span>
-              </div>
-            </div>
-
-            <div className="space-y-2 pt-6">
-              <Button 
-                onClick={() => setShowReceiptModal(false)}
-                className="w-full h-12 bg-slate-800 hover:bg-slate-950 text-white font-bold rounded-xl flex items-center justify-center gap-2"
-              >
-                <Printer size={16} /> Fermer & Imprimer
-              </Button>
-            </div>
-          </motion.div>
-        </div>
-      )}
+      </Modal>
     </div>
   );
 };
 
-// Hospitalization Dashboard with 20 Bed Grid Allocation layout
+// ============================================================================
+// Hospitalisation : plan des lits (nombre configurable), facturation des nuits
+// ============================================================================
+
 export const HospitalDashboard: React.FC = () => {
-  const { apiFetch } = useAuth();
+  const { api, clinic } = useAuth();
+  const { notify } = useToast();
   const [patients, setPatients] = useState<Patient[]>([]);
-  const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
+  const [selId, setSelId] = useState<string | null>(null);
+  const load = () => api<Patient[]>('/api/patients?status=HOSPITALIZED').then(setPatients).catch(() => {});
+  usePolling(load, 8000);
 
-  const fetchQueue = async () => {
+  const totalBeds = clinic?.bedCount ?? 20;
+  const byBed = new Map(patients.filter(p => p.bedNumber).map(p => [p.bedNumber!, p]));
+  const unassigned = patients.filter(p => !p.bedNumber || p.bedNumber > totalBeds);
+  const occupancy = totalBeds ? Math.round((patients.length / totalBeds) * 100) : 0;
+  const selected = patients.find(p => p.id === selId) ?? null;
+  const nights = (p: Patient) => Math.max(1, Math.ceil((Date.now() - new Date(p.hospitalizedAt ?? p.updatedAt).getTime()) / 86400000));
+
+  const discharge = async (p: Patient, status: string) => {
     try {
-      const res = await apiFetch('/api/patients');
-      const data = await res.json();
-      setPatients(Array.isArray(data) ? data.filter((p: any) => p.status === 'HOSPITALIZED') : []);
-    } catch (e) {
-      console.error(e);
-    }
+      await api(`/api/patients/${p.id}`, { method: 'PUT', json: { status } });
+      notify(status === 'CASHIER_WAITING' ? `${fullName(p)} : lit libéré, ${nights(p)} nuit(s) facturée(s)` : `${fullName(p)} renvoyé(e) au médecin`, 'success');
+      setSelId(null);
+      load();
+    } catch (e: any) { notify(e.message, 'error'); }
   };
-
-  useEffect(() => {
-    fetchQueue();
-    const interval = setInterval(fetchQueue, 5000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const handleDischarge = async (id: string) => {
-    try {
-      await apiFetch(`/api/patients/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: 'CASHIER_WAITING' })
-      });
-      setSelectedPatient(null);
-      fetchQueue();
-    } catch (e) {
-      console.error(e);
-    }
-  };
-
-  const totalBeds = 20;
-  const occupancyPercentage = Math.round((patients.length / totalBeds) * 100);
-
-  // Generate 20 Beds
-  const beds = Array.from({ length: totalBeds }, (_, idx) => {
-    const patient = patients[idx] || null;
-    return {
-      bedNumber: idx + 1,
-      patient
-    };
-  });
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <FlowGuide currentStepId="secondary" />
-
-      {/* Bed Occupancy Card */}
-      <div className="bg-white p-8 rounded-[2.5rem] border border-slate-200 shadow-sm space-y-4">
-        <div className="flex justify-between items-center">
-          <div>
-            <h4 className="text-xl font-black text-slate-800">Taux d'Occupation des Lits</h4>
-            <p className="text-xs text-slate-400 font-medium">Capacité totale autorisée de l'établissement : 20 lits.</p>
-          </div>
-          <span className="text-lg font-black text-emerald-700 bg-emerald-50 px-4 py-1.5 rounded-2xl">
-            {patients.length} / {totalBeds} Occupés ({occupancyPercentage}%)
-          </span>
+      <Panel>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div><h2 className="text-xl font-bold">Taux d'occupation</h2><p className="text-sm text-slate-600">Capacité : {totalBeds} lits (modifiable dans Administration &gt; Paramètres)</p></div>
+          <p className="rounded-xl bg-emerald-50 px-4 py-2 font-bold text-emerald-900">{patients.length} / {totalBeds} occupés ({occupancy} %)</p>
         </div>
-
-        <div className="h-4 w-full bg-slate-100 rounded-full overflow-hidden border border-slate-200/50">
-          <motion.div 
-            initial={{ width: 0 }} 
-            animate={{ width: `${occupancyPercentage}%` }} 
-            className="h-full bg-emerald-600 rounded-full"
-          />
+        <div className="mt-4 h-3 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-valuenow={occupancy} aria-valuemin={0} aria-valuemax={100} aria-label="Occupation des lits">
+          <div className={`h-full rounded-full ${occupancy >= 90 ? 'bg-red-600' : occupancy >= 70 ? 'bg-amber-500' : 'bg-emerald-600'}`} style={{ width: `${Math.min(100, occupancy)}%` }} />
         </div>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        {/* Beds layout grid */}
-        <div className="lg:col-span-2 space-y-6">
-          <h3 className="font-bold text-xl text-slate-800 flex items-center gap-2"><Hospital className="text-emerald-600" /> Plan des Lits</h3>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-            {beds.map(bed => (
-              <div 
-                key={bed.bedNumber}
-                onClick={() => bed.patient && setSelectedPatient(bed.patient)}
-                className={`p-4 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between h-32 ${
-                  bed.patient 
-                    ? selectedPatient?.id === bed.patient.id 
-                      ? 'border-emerald-600 bg-emerald-50/50 shadow-md scale-95' 
-                      : 'border-blue-200 bg-blue-50/20 hover:border-blue-400' 
-                    : 'border-slate-100 bg-slate-50/50 text-slate-300'
-                }`}
-              >
-                <div className="flex justify-between items-start">
-                  <span className={`text-[10px] font-black uppercase px-2 py-0.5 rounded-md ${bed.patient ? 'bg-blue-100 text-blue-700' : 'bg-slate-100 text-slate-400'}`}>Lit #{bed.bedNumber}</span>
-                  <Hospital size={16} className={bed.patient ? 'text-blue-500' : 'text-slate-300'} />
-                </div>
-                
-                {bed.patient ? (
-                  <div>
-                    <p className="font-black text-slate-800 text-xs truncate">{bed.patient.firstName} {bed.patient.lastName}</p>
-                    <p className="text-[9px] font-bold text-slate-400 uppercase tracking-widest mt-0.5">Occupé</p>
-                  </div>
-                ) : (
-                  <p className="text-[10px] font-bold text-slate-400">Disponible</p>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* Selected patient hospital details */}
-        <div className="lg:col-span-1">
-          <AnimatePresence mode="wait">
-            {selectedPatient ? (
-              <motion.div 
-                key={selectedPatient.id}
-                initial={{ opacity: 0, x: 20 }}
-                animate={{ opacity: 1, x: 0 }}
-                className="bg-white p-8 rounded-[2rem] border border-blue-100 shadow-xl space-y-6"
-              >
-                <div className="flex items-center gap-3">
-                  <div className="size-12 bg-blue-100 text-blue-700 rounded-xl flex items-center justify-center">
-                    <UserCheck size={24} />
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-slate-800 leading-tight">{selectedPatient.firstName} {selectedPatient.lastName}</h3>
-                    <p className="text-xs text-blue-600 font-bold uppercase tracking-widest mt-0.5">Dossier Hospitalisation</p>
-                  </div>
-                </div>
-
-                <div className="space-y-4 text-xs font-semibold text-slate-600 border-t border-slate-100 pt-4">
-                  <div className="flex justify-between"><span>Identifiant :</span><span>#{selectedPatient.id.slice(0, 8)}</span></div>
-                  
-                  {selectedPatient.vitals && (
-                    <div className="space-y-2 mt-4 p-4 bg-slate-50 border border-slate-200 rounded-2xl">
-                      <p className="font-black text-slate-500 uppercase tracking-wider text-[10px] mb-2">Constantes d'Admission</p>
-                      <div className="grid grid-cols-2 gap-2 text-slate-600">
-                        <div className="flex items-center gap-1"><Heart size={12} className="text-red-500" /> HR: {selectedPatient.vitals.hr}</div>
-                        <div className="flex items-center gap-1"><Activity size={12} className="text-emerald-500" /> BP: {selectedPatient.vitals.bp}</div>
-                        <div className="flex items-center gap-1"><Activity size={12} className="text-amber-500" /> Temp: {selectedPatient.vitals.temp} °C</div>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                <Button 
-                  onClick={() => handleDischarge(selectedPatient.id)}
-                  className="w-full h-14 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl"
-                >
-                  Libérer le lit & Envoyer à la Caisse
-                </Button>
-              </motion.div>
-            ) : (
-              <div className="h-[250px] flex flex-col items-center justify-center text-slate-300 border-2 border-dashed border-slate-200 rounded-[2rem] bg-slate-50 text-center">
-                <Hospital size={32} className="mb-2 opacity-30" />
-                <p className="text-xs font-bold">Sélectionnez un lit occupé pour voir les détails cliniques</p>
-              </div>
-            )}
-          </AnimatePresence>
-        </div>
+      </Panel>
+      <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
+        <section aria-label="Plan des lits">
+          <h2 className="mb-4 flex items-center gap-2 text-lg font-bold"><BedDouble size={20} className="text-emerald-700" aria-hidden /> Plan des lits</h2>
+          <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-5">
+            {Array.from({ length: totalBeds }, (_, i) => i + 1).map(n => {
+              const p = byBed.get(n);
+              return (
+                <li key={n}>
+                  <button disabled={!p} onClick={() => p && setSelId(p.id)} aria-pressed={!!p && selId === p.id} className={`flex h-28 w-full flex-col justify-between rounded-2xl border p-3 text-left transition-all ${p ? (selId === p.id ? 'border-emerald-600 bg-emerald-50 shadow-sm' : 'border-indigo-200 bg-indigo-50/50 hover:border-indigo-400') : 'border-slate-200 bg-white text-slate-400'}`}>
+                    <span className={`text-xs font-semibold ${p ? 'text-indigo-800' : 'text-slate-500'}`}>Lit {n}</span>
+                    {p ? <span><span className="block truncate text-sm font-semibold text-slate-900">{fullName(p)}</span><span className="text-xs text-slate-600">{nights(p)} nuit(s)</span></span> : <span className="text-sm">Libre</span>}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {unassigned.length > 0 && (
+            <div className="mt-4 rounded-2xl bg-amber-50 p-4 ring-1 ring-amber-200">
+              <p className="text-sm font-semibold text-amber-950">Patients sans lit attribué (capacité dépassée)</p>
+              <ul className="mt-2 flex flex-wrap gap-2">{unassigned.map(p => <li key={p.id}><button onClick={() => setSelId(p.id)} className="rounded-lg bg-white px-2.5 py-1 text-sm font-semibold ring-1 ring-amber-200">{fullName(p)}</button></li>)}</ul>
+            </div>
+          )}
+        </section>
+        {selected ? (
+          <Panel>
+            <PatientHeader patient={selected} subtitle={`Lit ${selected.bedNumber ?? '?'} · admis le ${dateTime(selected.hospitalizedAt ?? selected.updatedAt)}`} icon={<UserCheck size={26} />} tone="bg-indigo-100 text-indigo-800" />
+            <AllergyBanner patient={selected} />
+            <h3 className="mb-2 text-sm font-semibold text-slate-700">Constantes d'admission</h3>
+            <VitalsGrid vitals={selected.vitals} />
+            <h3 className="mb-2 mt-6 text-sm font-semibold text-slate-700">Derniers actes</h3>
+            <HistoryTimeline treatments={selected.treatments} limit={3} />
+            <div className="mt-6 grid gap-2">
+              <Btn size="lg" onClick={() => discharge(selected, 'CASHIER_WAITING')}>Sortie : libérer le lit et facturer {nights(selected)} nuit(s)</Btn>
+              <Btn variant="secondary" onClick={() => discharge(selected, 'DOCTOR_QUEUE')}>Renvoyer au médecin</Btn>
+            </div>
+          </Panel>
+        ) : <EmptyState icon={<BedDouble size={36} />} title="Sélectionnez un lit occupé" text="Vous verrez les constantes, l'historique et les actions de sortie." />}
       </div>
     </div>
   );
 };
 
-// Accounting Dashboard
+// ============================================================================
+// Comptabilité : journal des factures, filtres, export CSV
+// ============================================================================
+
 export const AccountingDashboard: React.FC = () => {
-  const { apiFetch } = useAuth();
+  const { api, clinic } = useAuth();
+  const currency = clinic?.currency ?? 'FCFA';
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [loading, setLoading] = useState(true);
+  const [status, setStatus] = useState('all');
+  const [period, setPeriod] = useState('30');
+  const load = () => api<Invoice[]>('/api/invoices').then(setInvoices).catch(() => {}).finally(() => setLoading(false));
+  usePolling(load, 15000);
 
-  const fetchInvoices = async () => {
-    try {
-      const res = await apiFetch('/api/invoices');
-      const data = await res.json();
-      setInvoices(Array.isArray(data) ? data : []);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
-    }
+  const filtered = useMemo(() => {
+    const since = period === 'all' ? 0 : Date.now() - Number(period) * 86400000;
+    return invoices.filter(i => (status === 'all' || i.status === status) && new Date(i.createdAt).getTime() >= since);
+  }, [invoices, status, period]);
+  const paid = filtered.filter(i => i.status === 'paid').reduce((s, i) => s + i.amount, 0);
+  const pending = filtered.filter(i => i.status === 'pending').reduce((s, i) => s + i.amount, 0);
+  const statusLabel: Record<string, string> = { paid: 'Payée', pending: 'En attente', cancelled: 'Annulée' };
+
+  const exportCsv = () => {
+    const rows = [['Date', 'Patient', 'Dossier', 'Prestations', 'Montant', 'Statut', 'Payée le']].concat(
+      filtered.map(i => [new Date(i.createdAt).toLocaleString('fr-FR'), fullName(i.patient), i.patient?.fileNumber ?? '', i.service ?? '', String(i.amount), statusLabel[i.status] ?? i.status, i.paidAt ? new Date(i.paidAt).toLocaleString('fr-FR') : '']),
+    );
+    const csv = '﻿' + rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\n');
+    const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })), download: `factures-${clinic?.slug ?? 'clinique'}.csv` });
+    a.click();
+    URL.revokeObjectURL(a.href);
   };
 
-  useEffect(() => {
-    fetchInvoices();
-    const interval = setInterval(fetchInvoices, 8000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const total = invoices.reduce((acc, inv) => acc + (inv.status === 'paid' ? inv.amount : 0), 0);
-  const pending = invoices.reduce((acc, inv) => acc + (inv.status === 'pending' ? inv.amount : 0), 0);
-  const count = invoices.length;
-
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center h-64 text-slate-400">
-        <div className="text-center"><TrendingUp size={40} className="mx-auto mb-3 animate-pulse opacity-30" /><p className="font-medium">Chargement des données…</p></div>
-      </div>
-    );
-  }
-
   return (
-    <div className="space-y-8">
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="bg-emerald-600 p-8 rounded-3xl text-white shadow-xl shadow-emerald-100 flex justify-between items-center">
-          <div><p className="text-emerald-100 font-bold uppercase tracking-widest text-xs mb-2">Total Collecté</p><h3 className="text-4xl font-black">{total.toLocaleString()} FCFA</h3></div>
-          <TrendingUp size={40} className="opacity-20" />
-        </div>
-        <div className="bg-white p-8 rounded-3xl border-2 border-slate-100 flex justify-between items-center shadow-sm">
-          <div><p className="text-slate-400 font-bold uppercase tracking-widest text-xs mb-2">En Attente</p><h3 className="text-4xl font-black text-amber-600">{pending.toLocaleString()} FCFA</h3></div>
-          <Clock size={40} className="text-slate-100" />
-        </div>
-        <div className="bg-white p-8 rounded-3xl border-2 border-slate-100 flex justify-between items-center shadow-sm">
-          <div><p className="text-slate-400 font-bold uppercase tracking-widest text-xs mb-2">Transactions</p><h3 className="text-4xl font-black text-slate-800">{count}</h3></div>
-          <DollarSign size={40} className="text-slate-100" />
-        </div>
+    <div className="space-y-6">
+      <div className="grid gap-4 sm:grid-cols-3">
+        <StatCard label="Encaissé (période)" value={money(paid, currency)} icon={<TrendingUp size={20} />} />
+        <StatCard label="En attente (période)" value={money(pending, currency)} icon={<Clock size={20} />} tone="amber" />
+        <StatCard label="Factures" value={filtered.length} icon={<Receipt size={20} />} tone="slate" />
       </div>
-
-      <div className="bg-white p-8 rounded-3xl border border-slate-200">
-        <h3 className="text-xl font-bold mb-6">Transactions Récentes</h3>
-        {invoices.length === 0 ? (
-          <div className="py-16 text-center text-slate-300">
-            <Receipt size={56} className="mx-auto mb-4 opacity-20" />
-            <p className="text-lg font-bold italic">Aucune transaction</p>
-            <p className="text-sm mt-1">Les factures apparaîtront après les consultations</p>
+      <Panel>
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
+          <h2 className="text-lg font-bold">Journal des factures</h2>
+          <div className="flex flex-wrap items-end gap-3">
+            <SelectField label="Statut" value={status} onChange={e => setStatus(e.target.value)} className="w-40">
+              <option value="all">Tous</option><option value="paid">Payées</option><option value="pending">En attente</option><option value="cancelled">Annulées</option>
+            </SelectField>
+            <SelectField label="Période" value={period} onChange={e => setPeriod(e.target.value)} className="w-40">
+              <option value="1">Aujourd'hui</option><option value="7">7 jours</option><option value="30">30 jours</option><option value="all">Tout</option>
+            </SelectField>
+            <Btn variant="secondary" onClick={exportCsv} disabled={!filtered.length}><Download size={16} aria-hidden /> Export CSV</Btn>
           </div>
-        ) : (
-          <div className="space-y-3">
-            {invoices.slice().reverse().map(inv => (
-              <div key={inv.id} className="flex items-center justify-between p-4 bg-slate-50 rounded-2xl border border-slate-100">
-                <div className="flex items-center gap-4">
-                  <div className={`size-10 rounded-xl flex items-center justify-center ${inv.status === 'paid' ? 'bg-emerald-100 text-emerald-600' : 'bg-amber-100 text-amber-600'}`}>
-                    {inv.status === 'paid' ? <CheckCircle2 size={20} /> : <Clock size={20} />}
-                  </div>
-                  <div>
-                    <p className="font-bold text-slate-800">
-                      {inv.patient ? `${inv.patient.firstName} ${inv.patient.lastName}` : `Facture #${inv.id.slice(0, 8)}`}
-                    </p>
-                    <p className="text-xs text-slate-400 uppercase tracking-wide">{inv.status === 'paid' ? 'Payée' : 'En attente'}</p>
-                  </div>
-                </div>
-                <p className="font-black text-lg text-slate-800">{inv.amount.toLocaleString()} FCFA</p>
-              </div>
-            ))}
+        </div>
+        {loading ? <p className="py-10 text-center text-slate-600">Chargement…</p> : filtered.length === 0 ? <EmptyState icon={<Receipt size={36} />} title="Aucune facture sur cette période" /> : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[640px] text-left text-sm">
+              <thead><tr className="border-b border-slate-200 text-slate-600"><th scope="col" className="py-3 font-semibold">Date</th><th scope="col" className="py-3 font-semibold">Patient</th><th scope="col" className="py-3 font-semibold">Prestations</th><th scope="col" className="py-3 text-right font-semibold">Montant</th><th scope="col" className="py-3 pl-4 font-semibold">Statut</th></tr></thead>
+              <tbody className="divide-y divide-slate-100">
+                {filtered.map(i => (
+                  <tr key={i.id}>
+                    <td className="whitespace-nowrap py-3 text-slate-700">{dateTime(i.createdAt)}</td>
+                    <td className="py-3 font-semibold text-slate-900">{fullName(i.patient)}</td>
+                    <td className="max-w-xs truncate py-3 text-slate-700" title={i.service}>{i.service}</td>
+                    <td className="py-3 text-right font-bold tabular-nums">{money(i.amount, currency)}</td>
+                    <td className="py-3 pl-4"><span className={`rounded-lg px-2 py-1 text-xs font-semibold ${i.status === 'paid' ? 'bg-emerald-100 text-emerald-900' : i.status === 'pending' ? 'bg-amber-100 text-amber-900' : 'bg-slate-100 text-slate-700'}`}>{statusLabel[i.status] ?? i.status}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
-      </div>
+      </Panel>
     </div>
   );
 };
 
-// Surgery / Surgical Block Dashboard with report writing Split Screen console
+// ============================================================================
+// Bloc opératoire : protocole + facturation optionnelle de l'acte
+// ============================================================================
+
 export const SurgeryDashboard: React.FC = () => {
-  const { apiFetch } = useAuth();
-  const [queue, setQueue] = useState<Patient[]>([]);
-  const [selectedPatient, setSelectedPatient] = useState<Patient | null>(null);
-  const [form, setForm] = useState({ surgeryType: 'Générale', anesthesia: 'Générale', duration: '60', details: '', nextStatus: 'HOSPITALIZED' });
+  const { api, clinic } = useAuth();
+  const { notify } = useToast();
+  const currency = clinic?.currency ?? 'FCFA';
+  const { queue, doneToday, load } = useStationQueue('SURGERY_WAITING', 'SURGERY_REPORT');
+  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  const [selId, setSelId] = useState<string | null>(null);
+  const [form, setForm] = useState({ surgeryType: '', anesthesia: 'Générale', duration: '60', details: '', nextStatus: 'HOSPITALIZED', billItem: '' });
+  const [busy, setBusy] = useState(false);
+  usePolling(() => { if (!catalog.length) api<CatalogItem[]>('/api/catalog').then(setCatalog).catch(() => {}); }, 60000);
 
-  const fetchQueue = async () => {
-    try {
-      const res = await apiFetch('/api/patients');
-      const data = await res.json();
-      const surgs = Array.isArray(data) ? data.filter((p: any) => p.status === 'SURGERY_WAITING') : [];
-      setQueue(surgs);
-      if (surgs.length > 0 && !selectedPatient) {
-        setSelectedPatient(surgs[0]);
-      }
-    } catch (e) {
-      console.error(e);
-    }
-  };
+  const selected = queue.find(p => p.id === selId) ?? queue[0] ?? null;
+  const acts = catalog.filter(c => c.category === 'chirurgie');
+  const set = (k: keyof typeof form) => (e: React.ChangeEvent<any>) => setForm(f => ({ ...f, [k]: e.target.value }));
 
-  useEffect(() => {
-    fetchQueue();
-    const interval = setInterval(fetchQueue, 5000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const handleSubmit = async (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedPatient) return;
-
+    if (!selected) return;
+    setBusy(true);
     try {
-      // 1. Create Surgical report treatment
-      await apiFetch('/api/treatments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          patientId: selectedPatient.id,
-          type: 'SURGERY_REPORT',
-          status: 'completed',
-          description: `Type: ${form.surgeryType} | Anesthésie: ${form.anesthesia} | Durée: ${form.duration} mins | Observations: ${form.details}`
-        })
+      await api('/api/treatments', {
+        json: { patientId: selected.id, type: 'SURGERY_REPORT', status: 'completed', diagnosis: form.surgeryType,
+          description: `Intervention : ${form.surgeryType}\nAnesthésie : ${form.anesthesia}\nDurée : ${form.duration} min\nProtocole : ${form.details}` },
       });
-
-      // 2. Update patient status
-      await apiFetch(`/api/patients/${selectedPatient.id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: form.nextStatus })
-      });
-
-      setForm({ surgeryType: 'Générale', anesthesia: 'Générale', duration: '60', details: '', nextStatus: 'HOSPITALIZED' });
-      setSelectedPatient(null);
-      fetchQueue();
-    } catch (e) {
-      console.error(e);
-    }
+      const act = acts.find(a => a.id === form.billItem);
+      if (act) await api('/api/invoices', { json: { patientId: selected.id, amount: act.price, service: act.name } });
+      await api(`/api/patients/${selected.id}`, { method: 'PUT', json: { status: form.nextStatus } });
+      notify(`Intervention de ${fullName(selected)} enregistrée`, 'success');
+      setForm({ surgeryType: '', anesthesia: 'Générale', duration: '60', details: '', nextStatus: 'HOSPITALIZED', billItem: '' });
+      setSelId(null);
+      load();
+    } catch (err: any) { notify(err.message, 'error'); }
+    finally { setBusy(false); }
   };
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6">
       <FlowGuide currentStepId="secondary" />
-
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        <div className="lg:col-span-1 space-y-6">
-          <h3 className="font-bold text-xl text-slate-800 flex items-center gap-2"><Scissors className="text-red-600" /> Chirurgie Attente</h3>
-          <div className="space-y-4">
-            {queue.map(p => (
-              <motion.div 
-                key={p.id} 
-                layoutId={p.id}
-                onClick={() => setSelectedPatient(p)}
-                className={`p-5 rounded-3xl border cursor-pointer transition-all ${selectedPatient?.id === p.id ? 'bg-red-50/50 border-red-500 shadow-md' : 'bg-white border-slate-200 shadow-sm hover:border-red-300'}`}
-              >
-                <h4 className="font-bold text-slate-800">{p.firstName} {p.lastName}</h4>
-                <p className="text-xs text-slate-400 mt-1">ID: #{p.id.slice(0, 8)}</p>
-              </motion.div>
-            ))}
-            {queue.length === 0 && (
-              <div className="bg-slate-50 border-2 border-dashed border-slate-200 rounded-3xl p-12 text-center text-slate-400">
-                <CheckCircle2 className="mx-auto mb-2 opacity-20" size={40} />
-                <p className="text-sm font-medium">Aucun patient en attente d'opération</p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        <div className="lg:col-span-2">
-          <AnimatePresence mode="wait">
-            {selectedPatient ? (
-              <motion.div 
-                key={selectedPatient.id}
-                initial={{ opacity: 0, scale: 0.98 }} 
-                animate={{ opacity: 1, scale: 1 }} 
-                exit={{ opacity: 0, scale: 0.98 }}
-                className="bg-white p-8 rounded-[2rem] border border-red-100 shadow-xl relative overflow-hidden"
-              >
-                <div className="flex items-center gap-4 mb-8">
-                  <div className="size-16 bg-red-100 rounded-2xl flex items-center justify-center text-red-700">
-                    <Scissors size={32} />
-                  </div>
-                  <div>
-                    <h2 className="text-3xl font-black text-slate-800">{selectedPatient.firstName} {selectedPatient.lastName}</h2>
-                    <p className="text-red-600 font-semibold">Rédaction du protocole opératoire</p>
-                  </div>
-                </div>
-
-                <form onSubmit={handleSubmit} className="space-y-6">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                    <div className="space-y-2">
-                      <Label className="font-bold">Type d'Intervention</Label>
-                      <Input 
-                        value={form.surgeryType} 
-                        onChange={e => setForm({...form, surgeryType: e.target.value})}
-                        placeholder="Ex: Appendicectomie..."
-                        required
-                        className="h-14 rounded-xl"
-                      />
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label className="font-bold">Anesthésie</Label>
-                      <select 
-                        value={form.anesthesia} 
-                        onChange={e => setForm({...form, anesthesia: e.target.value})}
-                        className="w-full h-14 rounded-xl border border-slate-200 px-4 focus:outline-red-500 text-slate-700 bg-white"
-                      >
-                        <option>Générale</option>
-                        <option>Locale / Régionale</option>
-                        <option>Péridurale</option>
-                      </select>
-                    </div>
-
-                    <div className="space-y-2">
-                      <Label className="font-bold">Durée (minutes)</Label>
-                      <Input 
-                        value={form.duration} 
-                        onChange={e => setForm({...form, duration: e.target.value})}
-                        type="number"
-                        placeholder="60"
-                        required
-                        className="h-14 rounded-xl"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label className="font-bold">Protocole Opératoire / Incidents / Constats</Label>
-                    <Textarea 
-                      value={form.details} 
-                      onChange={e => setForm({...form, details: e.target.value})}
-                      placeholder="Indiquez les détails de l'intervention..."
-                      required
-                      className="rounded-xl min-h-[120px]"
-                    />
-                  </div>
-
-                  <div className="space-y-2">
-                    <Label className="font-bold">Orientation Post-Opératoire</Label>
-                    <select 
-                      value={form.nextStatus} 
-                      onChange={e => setForm({...form, nextStatus: e.target.value})}
-                      className="w-full h-14 rounded-xl border border-slate-200 px-4 focus:outline-red-500 text-slate-700 bg-white"
-                    >
-                      <option value="HOSPITALIZED">Hospitalisation (Suivi post-opératoire requis)</option>
-                      <option value="CASHIER_WAITING">Sortie Externe / Facturation immédiate</option>
-                    </select>
-                  </div>
-
-                  <Button className="w-full h-16 rounded-2xl bg-red-600 text-white font-black text-xl hover:bg-red-700 shadow-lg shadow-red-50">
-                    Valider l'Opération & Orienter le Patient
-                  </Button>
-                </form>
-              </motion.div>
-            ) : (
-              <div className="h-[400px] flex flex-col items-center justify-center text-slate-400 bg-slate-50 rounded-[2rem] border-2 border-dashed border-slate-200 text-center">
-                <Scissors size={40} className="mb-4 opacity-20" />
-                <h3 className="text-xl font-bold">Aucun Patient Sélectionné</h3>
-              </div>
-            )}
-          </AnimatePresence>
-        </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <StatCard label="En attente d'intervention" value={queue.length} icon={<Clock size={20} />} tone="amber" />
+        <StatCard label="Interventions aujourd'hui" value={doneToday} icon={<CheckCircle2 size={20} />} />
+      </div>
+      <div className="grid gap-6 lg:grid-cols-[minmax(260px,1fr)_2fr]">
+        <QueueList title="Programme opératoire" icon={<Scissors size={20} />} patients={queue} selectedId={selected?.id} onSelect={p => setSelId(p.id)} empty="Aucun patient en attente" />
+        {selected ? (
+          <Panel>
+            <PatientHeader patient={selected} subtitle="Protocole opératoire" icon={<Scissors size={26} />} tone="bg-red-100 text-red-800" />
+            <AllergyBanner patient={selected} />
+            <form onSubmit={submit} className="grid gap-5 sm:grid-cols-3">
+              <Field className="sm:col-span-3" label="Intervention" required value={form.surgeryType} onChange={set('surgeryType')} placeholder="Ex. Appendicectomie" />
+              <SelectField label="Anesthésie" value={form.anesthesia} onChange={set('anesthesia')}><option>Générale</option><option>Locale / régionale</option><option>Péridurale</option><option>Rachianesthésie</option></SelectField>
+              <Field label="Durée (min)" type="number" min={1} required value={form.duration} onChange={set('duration')} />
+              <SelectField label="Acte facturé" value={form.billItem} onChange={set('billItem')}>
+                <option value="">Déjà facturé / aucun</option>
+                {acts.map(a => <option key={a.id} value={a.id}>{a.name} ({money(a.price, currency)})</option>)}
+              </SelectField>
+              <TextAreaField className="sm:col-span-3" label="Protocole, incidents, constats" required value={form.details} onChange={set('details')} />
+              <SelectField className="sm:col-span-3" label="Orientation post-opératoire" value={form.nextStatus} onChange={set('nextStatus')}>
+                <option value="HOSPITALIZED">Hospitalisation (surveillance)</option><option value="CASHIER_WAITING">Sortie : passage en caisse</option><option value="DOCTOR_QUEUE">Retour au médecin</option>
+              </SelectField>
+              <Btn type="submit" size="lg" disabled={busy} className="sm:col-span-3">Valider l'intervention</Btn>
+            </form>
+          </Panel>
+        ) : <EmptyState icon={<Scissors size={40} />} title="Aucun patient sélectionné" />}
       </div>
     </div>
   );

@@ -10,3 +10,6 @@ coverage/
 /src/generated/prisma
 *.db
 *.db-journal
+
+# Vercel
+.vercel

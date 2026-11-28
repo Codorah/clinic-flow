@@ -1,144 +1,180 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+// Session multi-cliniques : utilisateur + clinique courante + poste actif.
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 export type UserRole = 'admin' | 'reception' | 'nurse' | 'doctor' | 'lab' | 'radiology' | 'pharmacy' | 'accounting' | 'cashier' | 'hospitalization' | 'records' | 'surgery';
 
+export interface Clinic {
+  id: string; name: string; code: string; slug: string; city?: string; country?: string; phone?: string; email?: string;
+  currency: string; bedCount: number; isDemo: boolean; createdAt: string;
+}
+export interface SessionUser { id: string; email?: string; username?: string; role: UserRole; displayName?: string; clinicId: string }
+export interface WorkstationPin { role: string; label: string; pin: string }
+
 interface AuthContextType {
-  user: any;
+  user: SessionUser | null;
+  clinic: Clinic | null;
   role: UserRole | null;
   activeWorkstation: UserRole | null;
   loading: boolean;
+  platformAdmin: boolean;
+  /** Nom de la clinique (compatibilité avec l'ancien code) */
   hospitalName: string;
+  /** Code clinique mémorisé sur ce poste (kiosque) */
+  savedClinicCode: string | null;
+  setSavedClinicCode: (code: string | null) => void;
   loginWithEmail: (email: string, password: string) => Promise<void>;
-  loginWithPin: (username: string, pin: string) => Promise<void>;
-  logout: () => Promise<void>;
-  updateHospitalName: (name: string) => Promise<void>;
+  loginWithPin: (clinicCode: string, username: string, pin: string) => Promise<void>;
+  register: (data: Record<string, string>) => Promise<{ pins: WorkstationPin[]; clinic: Clinic }>;
+  startDemo: () => Promise<{ pins: WorkstationPin[]; clinic: Clinic }>;
+  logout: () => void;
+  updateClinic: (data: Partial<Clinic>) => Promise<Clinic>;
   setWorkstation: (role: UserRole) => void;
+  searchQuery: string;
+  openRecordsWithQuery: (q: string) => void;
   apiFetch: (url: string, options?: RequestInit) => Promise<Response>;
+  /** Appel JSON : lève une Error avec le message serveur si la réponse n'est pas OK */
+  api: <T = any>(url: string, options?: RequestInit & { json?: unknown }) => Promise<T>;
 }
+
+const TOKEN_KEY = 'cf_token';
+const USER_KEY = 'cf_user';
+const CLINIC_KEY = 'cf_clinic';
+const CODE_KEY = 'cf_clinic_code';
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+const readJSON = <T,>(k: string): T | null => { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) as T : null; } catch { return null; } };
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<any>(null);
-  const [role, setLocalRole] = useState<UserRole | null>(null);
-  const [activeWorkstation, setActiveWorkstation] = useState<UserRole | null>(null);
-  const [hospitalName, setHospitalName] = useState('Clinique de la Grâce');
-  const [loading, setLoading] = useState(true);
+  const [user, setUser] = useState<SessionUser | null>(() => (localStorage.getItem(TOKEN_KEY) ? readJSON<SessionUser>(USER_KEY) : null));
+  const [clinic, setClinic] = useState<Clinic | null>(() => readJSON<Clinic>(CLINIC_KEY));
+  const [activeWorkstation, setActiveWorkstation] = useState<UserRole | null>(() => readJSON<SessionUser>(USER_KEY)?.role ?? null);
+  const [platformAdmin, setPlatformAdmin] = useState(false);
+  const [loading, setLoading] = useState(!!localStorage.getItem(TOKEN_KEY));
+  const [savedClinicCode, setSavedCode] = useState<string | null>(() => localStorage.getItem(CODE_KEY));
+  const [searchQuery, setSearchQuery] = useState('');
 
-  // Helper: authenticated fetch that auto-injects the Bearer token
-  const apiFetch = (url: string, options: RequestInit = {}): Promise<Response> => {
-    const token = localStorage.getItem('clinic_auth_token');
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      ...(options.headers as Record<string, string> || {}),
-    };
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-    return fetch(url, { ...options, headers });
-  };
-
-  useEffect(() => {
-    const initAuth = async () => {
-      try {
-        // /api/hospital is public — no auth needed
-        const res = await fetch('/api/hospital');
-        if (res.ok) {
-          const hospitalData = await res.json();
-          setHospitalName(hospitalData.name || 'Clinique de la Grâce');
-        }
-
-        // Restore session from localStorage
-        const token = localStorage.getItem('clinic_auth_token');
-        const savedUser = localStorage.getItem('clinic_user');
-
-        if (token && savedUser) {
-          const userData = JSON.parse(savedUser);
-          setUser(userData);
-          setLocalRole(userData.role as UserRole);
-          setActiveWorkstation(userData.role as UserRole);
-        }
-      } catch (e) {
-        console.error("Auth initialization failed", e);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    initAuth();
+  const clearSession = useCallback(() => {
+    localStorage.removeItem(TOKEN_KEY);
+    localStorage.removeItem(USER_KEY);
+    setUser(null);
+    setActiveWorkstation(null);
+    setPlatformAdmin(false);
   }, []);
 
+  const apiFetch = useCallback(async (url: string, options: RequestInit = {}) => {
+    const token = localStorage.getItem(TOKEN_KEY);
+    const headers: Record<string, string> = { 'Content-Type': 'application/json', ...((options.headers as Record<string, string>) || {}) };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    const res = await fetch(url, { ...options, headers });
+    // Session expirée / compte révoqué : retour à l'écran de connexion
+    if (res.status === 401 && token && !url.startsWith('/api/auth/')) clearSession();
+    return res;
+  }, [clearSession]);
+
+  const api = useCallback(async <T,>(url: string, options: RequestInit & { json?: unknown } = {}) => {
+    const { json, ...rest } = options;
+    let res: Response;
+    try {
+      res = await apiFetch(url, json !== undefined ? { ...rest, method: rest.method || 'POST', body: JSON.stringify(json) } : rest);
+    } catch {
+      throw new Error('Connexion impossible. Vérifiez votre accès Internet.');
+    }
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error || `Erreur ${res.status}`);
+    return data as T;
+  }, [apiFetch]);
+
+  const applySession = (token: string, u: SessionUser, c: Clinic) => {
+    localStorage.setItem(TOKEN_KEY, token);
+    localStorage.setItem(USER_KEY, JSON.stringify(u));
+    localStorage.setItem(CLINIC_KEY, JSON.stringify(c));
+    setUser(u);
+    setClinic(c);
+    setActiveWorkstation(u.role);
+  };
+
+  const setSavedClinicCode = (code: string | null) => {
+    if (code) localStorage.setItem(CODE_KEY, code); else localStorage.removeItem(CODE_KEY);
+    setSavedCode(code);
+  };
+
+  // Validation de la session au démarrage (le jeton peut avoir expiré ou le compte été supprimé)
+  useEffect(() => {
+    if (!localStorage.getItem(TOKEN_KEY)) return;
+    api<{ user: SessionUser; clinic: Clinic; platformAdmin: boolean }>('/api/auth/me')
+      .then(({ user: u, clinic: c, platformAdmin: pa }) => {
+        setUser(u); setClinic(c); setPlatformAdmin(pa);
+        localStorage.setItem(USER_KEY, JSON.stringify(u));
+        localStorage.setItem(CLINIC_KEY, JSON.stringify(c));
+      })
+      .catch(() => clearSession())
+      .finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const postAuth = async (url: string, body: unknown) => {
+    let res: Response;
+    try {
+      res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    } catch {
+      throw new Error('Connexion impossible. Vérifiez votre accès Internet.');
+    }
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.error || 'Échec de la connexion');
+    return data;
+  };
+
+  const refreshMe = () => api<{ platformAdmin: boolean }>('/api/auth/me').then(r => setPlatformAdmin(r.platformAdmin)).catch(() => {});
+
   const loginWithEmail = async (email: string, password: string) => {
-    const res = await fetch('/api/auth/admin-login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password })
-    });
-
-    if (!res.ok) {
-      const error = await res.json();
-      throw new Error(error.error || "Login failed");
-    }
-
-    const { token, user: userData } = await res.json();
-    localStorage.setItem('clinic_auth_token', token);
-    localStorage.setItem('clinic_user', JSON.stringify(userData));
-    setUser(userData);
-    setLocalRole(userData.role as UserRole);
-    setActiveWorkstation(userData.role as UserRole);
+    const d = await postAuth('/api/auth/admin-login', { email, password });
+    applySession(d.token, d.user, d.clinic);
+    setSavedClinicCode(d.clinic.code);
+    refreshMe();
   };
 
-  const loginWithPin = async (username: string, pin: string) => {
-    const res = await fetch('/api/auth/pin-login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, pin })
-    });
-
-    if (!res.ok) {
-      const error = await res.json();
-      throw new Error(error.error || "Invalid PIN");
-    }
-
-    const { token, user: userData } = await res.json();
-    localStorage.setItem('clinic_auth_token', token);
-    localStorage.setItem('clinic_user', JSON.stringify(userData));
-    setUser(userData);
-    setLocalRole(userData.role as UserRole);
-    setActiveWorkstation(userData.role as UserRole);
+  const loginWithPin = async (clinicCode: string, username: string, pin: string) => {
+    const d = await postAuth('/api/auth/pin-login', { clinicCode, username, pin });
+    applySession(d.token, d.user, d.clinic);
   };
 
-  const logout = async () => {
-    localStorage.removeItem('clinic_auth_token');
-    localStorage.removeItem('clinic_user');
-    setUser(null);
-    setLocalRole(null);
-    setActiveWorkstation(null);
+  const register = async (data: Record<string, string>) => {
+    const d = await postAuth('/api/auth/register', data);
+    applySession(d.token, d.user, d.clinic);
+    setSavedClinicCode(d.clinic.code);
+    return { pins: d.pins, clinic: d.clinic };
   };
 
-  const setWorkstation = (ws: UserRole) => {
-    setActiveWorkstation(ws);
+  const startDemo = async () => {
+    const d = await postAuth('/api/auth/demo', {});
+    applySession(d.token, d.user, d.clinic);
+    setSavedClinicCode(d.clinic.code);
+    return { pins: d.pins, clinic: d.clinic };
   };
 
-  const updateHospitalName = async (name: string) => {
-    await apiFetch('/api/hospital', {
-      method: 'PUT',
-      body: JSON.stringify({ name })
-    });
-    setHospitalName(name);
+  const updateClinic = async (data: Partial<Clinic>) => {
+    const c = await api<Clinic>('/api/clinic', { method: 'PUT', json: data });
+    setClinic(c);
+    localStorage.setItem(CLINIC_KEY, JSON.stringify(c));
+    return c;
   };
 
-  return (
-    <AuthContext.Provider value={{ user, role, activeWorkstation, loading, hospitalName, loginWithEmail, loginWithPin, logout, updateHospitalName, setWorkstation, apiFetch }}>
-      {children}
-    </AuthContext.Provider>
-  );
+  const openRecordsWithQuery = (q: string) => { setSearchQuery(q); setActiveWorkstation('records'); };
+
+  const value = useMemo<AuthContextType>(() => ({
+    user, clinic, role: user?.role ?? null, activeWorkstation, loading, platformAdmin,
+    hospitalName: clinic?.name ?? 'ClinicFlow', savedClinicCode, setSavedClinicCode,
+    loginWithEmail, loginWithPin, register, startDemo, logout: clearSession, updateClinic,
+    setWorkstation: setActiveWorkstation, searchQuery, openRecordsWithQuery, apiFetch, api,
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [user, clinic, activeWorkstation, loading, platformAdmin, savedClinicCode, searchQuery, apiFetch, api]);
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
 export const useAuth = () => {
-  const context = useContext(AuthContext);
-  if (context === undefined) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
-  return context;
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used within an AuthProvider');
+  return ctx;
 };
