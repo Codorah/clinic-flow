@@ -63,6 +63,41 @@ function clinicCodeFrom(name: string) {
   return `${prefix}-${randomCode(4)}`;
 }
 
+/** Politique de mot de passe : 8 caractères min., majuscule, minuscule et chiffre. */
+export function passwordProblem(p: string): string | null {
+  if (p.length < 8) return 'Mot de passe : 8 caractères minimum';
+  if (!/[a-z]/.test(p)) return 'Mot de passe : ajoutez une lettre minuscule';
+  if (!/[A-Z]/.test(p)) return 'Mot de passe : ajoutez une lettre majuscule';
+  if (!/\d/.test(p)) return 'Mot de passe : ajoutez un chiffre';
+  return null;
+}
+
+const clientIp = (req: Request) => (req.headers['x-forwarded-for']?.toString().split(',')[0] || req.ip || 'unknown').trim();
+
+/** Limitation de débit persistée en base (fonctionne en serverless, contrairement à une mémoire locale). */
+async function rateLimit(req: Request, name: string, max: number, windowSec: number) {
+  const key = `${name}:${clientIp(req)}`;
+  const now = new Date();
+  let row = await prisma.rateLimit.upsert({
+    where: { key }, create: { key, count: 1, resetAt: new Date(now.getTime() + windowSec * 1000) }, update: { count: { increment: 1 } },
+  });
+  if (row.resetAt < now) row = await prisma.rateLimit.update({ where: { key }, data: { count: 1, resetAt: new Date(now.getTime() + windowSec * 1000) } });
+  if (row.count > max) throw new HttpError(429, 'Trop de tentatives depuis votre connexion. Réessayez plus tard.');
+}
+
+const PAYMENT_METHODS = ['Espèces', 'Orange Money', 'Wave', 'MTN MoMo', 'Moov Money', 'Carte bancaire', 'Assurance', 'Autre'];
+
+async function sendMail(to: string, subject: string, html: string) {
+  const key = process.env.RESEND_API_KEY;
+  if (!key) { console.warn('[mail] RESEND_API_KEY absent : e-mail non envoyé à', to); return false; }
+  const r = await fetch('https://api.resend.com/emails', {
+    method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ from: process.env.MAIL_FROM || 'ClinicFlow <onboarding@resend.dev>', to, subject, html }),
+  });
+  if (!r.ok) console.error('[mail] échec Resend', r.status, await r.text().catch(() => ''));
+  return r.ok;
+}
+
 function sign(user: { id: string; clinicId: string; role: string }) {
   return jwt.sign({ uid: user.id, cid: user.clinicId, role: user.role }, JWT_SECRET, { expiresIn: '12h' });
 }
@@ -180,6 +215,33 @@ async function seedDemoData(clinicId: string) {
   }
 }
 
+/** Historique fictif étalé sur 14 jours pour que les courbes de la démo soient crédibles. */
+async function seedDemoHistory(clinicId: string) {
+  const firsts = ['Adjoua', 'Kwame', 'Salif', 'Dieudonné', 'Rokia', 'Edem', 'Brice', 'Mame', 'Séraphin', 'Habibou', 'Judith', 'Ousmane', 'Clarisse', 'Tidiane', 'Prisca', 'Moïse', 'Awa', 'Bakary'];
+  const lasts = ['Konan', 'Atta', 'Sidibé', 'Houngbo', 'Ndiaye', 'Gbedemah', 'Tano', 'Faye', 'Sanvee', 'Diop', 'Mensah', 'Koné', 'Aka', 'Soro', 'Amouzou', 'Bamba', 'Sy', 'Yapi'];
+  const amounts = [5000, 7000, 9500, 12000, 15500, 8000, 21000, 6500, 18000, 11000, 25500, 7500];
+  const methods = ['Espèces', 'Espèces', 'Orange Money', 'Wave', 'MTN MoMo', 'Espèces'];
+  let n = 100;
+  const patients: Prisma.PatientCreateManyInput[] = [];
+  const treatments: Prisma.TreatmentCreateManyInput[] = [];
+  const invoices: Prisma.InvoiceCreateManyInput[] = [];
+  for (let day = 13; day >= 0; day--) {
+    const count = [3, 5, 4, 6, 2, 5, 7, 4, 6, 8, 5, 6, 9, 7][13 - day];
+    for (let k = 0; k < count; k++) {
+      n++;
+      const at = new Date(Date.now() - day * 86400000 - (k * 47 + 20) * 60000);
+      const id = crypto.randomUUID();
+      patients.push({ id, clinicId, fileNumber: `P-${String(n).padStart(6, '0')}`, firstName: firsts[(n * 7) % firsts.length], lastName: lasts[(n * 11) % lasts.length],
+        age: 6 + ((n * 13) % 70), gender: n % 2 ? 'F' : 'M', status: 'DISCHARGED', createdAt: at });
+      treatments.push({ clinicId, patientId: id, type: n % 4 === 0 ? 'LAB_RESULT' : 'CONSULTATION', status: 'completed', authorName: 'Dr. Démo', diagnosis: 'Consultation de suivi', createdAt: at });
+      invoices.push({ clinicId, patientId: id, status: 'paid', service: 'Prestations cliniques', amount: amounts[(n * 5) % amounts.length], paymentMethod: methods[n % methods.length], createdAt: at, paidAt: at });
+    }
+  }
+  await prisma.patient.createMany({ data: patients });
+  await prisma.treatment.createMany({ data: treatments });
+  await prisma.invoice.createMany({ data: invoices });
+}
+
 async function cleanupExpiredDemos() {
   const cutoff = new Date(Date.now() - DEMO_TTL_DAYS * 86400000);
   try { await prisma.clinic.deleteMany({ where: { isDemo: true, createdAt: { lt: cutoff } } }); }
@@ -279,6 +341,7 @@ export function createApp() {
 
   /** Inscription d'une nouvelle clinique (crée l'admin + 10 postes avec PIN aléatoires). */
   api.post('/auth/register', ah(async (req, res) => {
+    await rateLimit(req, 'register', 5, 3600);
     const name = str(req.body.clinicName, 120);
     const adminName = str(req.body.adminName, 120);
     const email = str(req.body.email, 200)?.toLowerCase();
@@ -286,7 +349,7 @@ export function createApp() {
     if (!name || name.length < 3) throw new HttpError(400, 'Nom de clinique requis (3 caractères min.)');
     if (!adminName) throw new HttpError(400, 'Nom du responsable requis');
     if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'E-mail invalide');
-    if (password.length < 8) throw new HttpError(400, 'Mot de passe : 8 caractères minimum');
+    { const pw = passwordProblem(password); if (pw) throw new HttpError(400, pw); }
     if (await prisma.user.findUnique({ where: { email } })) throw new HttpError(409, 'Un compte existe déjà avec cet e-mail');
 
     const { clinic, admin, pins } = await createClinic({
@@ -298,7 +361,8 @@ export function createApp() {
   }));
 
   /** Bac à sable de démonstration : clinique fictive pré-remplie, supprimée après 7 jours. */
-  api.post('/auth/demo', ah(async (_req, res) => {
+  api.post('/auth/demo', ah(async (req, res) => {
+    await rateLimit(req, 'demo', 8, 3600);
     await cleanupExpiredDemos();
     const active = await prisma.clinic.count({ where: { isDemo: true } });
     if (active >= MAX_ACTIVE_DEMOS) throw new HttpError(503, 'Trop de démos actives, réessayez plus tard');
@@ -309,6 +373,7 @@ export function createApp() {
       adminPassword: crypto.randomBytes(16).toString('hex'),
     });
     await seedDemoData(clinic.id);
+    await seedDemoHistory(clinic.id);
     res.status(201).json({ token: sign(admin), user: publicUser(admin), clinic: publicClinic(clinic), pins });
   }));
 
@@ -330,6 +395,7 @@ export function createApp() {
   }
 
   api.post('/auth/admin-login', ah(async (req, res) => {
+    await rateLimit(req, 'login', 40, 600);
     const email = str(req.body.email, 200)?.toLowerCase();
     const password = typeof req.body.password === 'string' ? req.body.password : '';
     const user = email ? await prisma.user.findUnique({ where: { email }, include: { clinic: true } }) : null;
@@ -341,7 +407,38 @@ export function createApp() {
     res.json({ token: sign(user), user: publicUser(user), clinic: publicClinic(user.clinic) });
   }));
 
+  /** Demande de réinitialisation : répond toujours pareil (ne révèle pas si l'e-mail existe). */
+  api.post('/auth/forgot', ah(async (req, res) => {
+    await rateLimit(req, 'forgot', 5, 3600);
+    const email = str(req.body.email, 200)?.toLowerCase();
+    const user = email ? await prisma.user.findUnique({ where: { email } }) : null;
+    if (user && user.role === 'admin') {
+      const token = crypto.randomBytes(32).toString('hex');
+      await prisma.passwordReset.create({ data: { userId: user.id, tokenHash: crypto.createHash('sha256').update(token).digest('hex'), expiresAt: new Date(Date.now() + 3600000) } });
+      const base = process.env.APP_URL || `https://${req.headers.host}`;
+      const link = `${base}/reinitialiser?token=${token}`;
+      await sendMail(user.email!, 'Réinitialisation de votre mot de passe ClinicFlow',
+        `<p>Bonjour,</p><p>Pour choisir un nouveau mot de passe, cliquez sur ce lien (valable 1 heure) :</p><p><a href="${link}">${link}</a></p><p>Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.</p>`);
+    }
+    res.json({ ok: true });
+  }));
+
+  api.post('/auth/reset', ah(async (req, res) => {
+    await rateLimit(req, 'reset', 10, 3600);
+    const token = typeof req.body.token === 'string' ? req.body.token : '';
+    const password = typeof req.body.password === 'string' ? req.body.password : '';
+    const pw = passwordProblem(password); if (pw) throw new HttpError(400, pw);
+    const rec = await prisma.passwordReset.findUnique({ where: { tokenHash: crypto.createHash('sha256').update(token).digest('hex') } });
+    if (!rec || rec.usedAt || rec.expiresAt < new Date()) throw new HttpError(400, 'Lien invalide ou expiré. Refaites une demande.');
+    await prisma.$transaction([
+      prisma.user.update({ where: { id: rec.userId }, data: { password: await bcrypt.hash(password, 10), failedAttempts: 0, lockedUntil: null } }),
+      prisma.passwordReset.update({ where: { id: rec.id }, data: { usedAt: new Date() } }),
+    ]);
+    res.json({ ok: true });
+  }));
+
   api.post('/auth/pin-login', ah(async (req, res) => {
+    await rateLimit(req, 'login', 40, 600);
     const code = str(req.body.clinicCode, 20)?.toUpperCase();
     const username = str(req.body.username, 60);
     const pin = typeof req.body.pin === 'string' ? req.body.pin : '';
@@ -403,7 +500,7 @@ export function createApp() {
       const email = str(req.body.email, 200)?.toLowerCase();
       const password = typeof req.body.password === 'string' ? req.body.password : '';
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, 'E-mail invalide');
-      if (password.length < 8) throw new HttpError(400, 'Mot de passe : 8 caractères minimum');
+      { const pw = passwordProblem(password); if (pw) throw new HttpError(400, pw); }
       const u = await prisma.user.create({ data: { clinicId: req.auth.clinicId, email, password: await bcrypt.hash(password, 10), role, displayName: displayName || email.split('@')[0] } });
       await audit(req.auth, 'USER_CREATED', 'User', u.id, `admin ${email}`);
       return res.status(201).json(publicUser(u));
@@ -656,7 +753,7 @@ export function createApp() {
     const inv = await prisma.invoice.findFirst({ where: { id: req.params.id, clinicId: req.auth.clinicId }, include: { patient: true } });
     if (!inv) throw new HttpError(404, 'Facture introuvable');
     if (inv.status !== 'pending') throw new HttpError(409, 'Cette facture n\'est plus en attente');
-    const paid = await prisma.invoice.update({ where: { id: inv.id }, data: { status: 'paid', paidAt: new Date() } });
+    const paid = await prisma.invoice.update({ where: { id: inv.id }, data: { status: 'paid', paidAt: new Date(), paymentMethod: PAYMENT_METHODS.includes(req.body?.paymentMethod) ? req.body.paymentMethod : 'Espèces' } });
     const remaining = await prisma.invoice.count({ where: { patientId: inv.patientId, status: 'pending' } });
     let discharged = false;
     if (remaining === 0 && inv.patient.status === 'CASHIER_WAITING') {
@@ -772,6 +869,43 @@ export function createApp() {
     await audit(req.auth, 'DATA_EXPORTED', 'Clinic', clinicId);
     res.setHeader('Content-Disposition', `attachment; filename="clinicflow-${clinic?.slug}-${dayKey(new Date())}.json"`);
     res.json({ exportedAt: new Date().toISOString(), clinic, users, patients, treatments, invoices, catalog });
+  }));
+
+  // ----- Rendez-vous -----
+  api.get('/appointments', allow('reception', 'doctor'), ah(async (req: AReq, res) => {
+    const from = req.query.from ? new Date(String(req.query.from)) : new Date(Date.now() - 86400000);
+    const to = req.query.to ? new Date(String(req.query.to)) : new Date(Date.now() + 30 * 86400000);
+    res.json(await prisma.appointment.findMany({ where: { clinicId: req.auth.clinicId, startsAt: { gte: from, lte: to } }, orderBy: { startsAt: 'asc' }, take: 500 }));
+  }));
+
+  api.post('/appointments', allow('reception'), ah(async (req: AReq, res) => {
+    const name = str(req.body.name, 120);
+    const startsAt = new Date(req.body.startsAt);
+    if (!name) throw new HttpError(400, 'Nom du patient requis');
+    if (isNaN(startsAt.getTime())) throw new HttpError(400, 'Date et heure invalides');
+    const a = await prisma.appointment.create({ data: { clinicId: req.auth.clinicId, name, startsAt, phone: str(req.body.phone, 40), reason: str(req.body.reason, 300) } });
+    await audit(req.auth, 'APPOINTMENT_CREATED', 'Appointment', a.id, name);
+    res.status(201).json(a);
+  }));
+
+  api.put('/appointments/:id', allow('reception'), ah(async (req: AReq, res) => {
+    const status = str(req.body.status, 20);
+    if (!status || !['scheduled', 'arrived', 'cancelled', 'missed'].includes(status)) throw new HttpError(400, 'Statut invalide');
+    const r = await prisma.appointment.updateMany({ where: { id: req.params.id, clinicId: req.auth.clinicId }, data: { status } });
+    if (!r.count) throw new HttpError(404, 'Rendez-vous introuvable');
+    res.json({ success: true });
+  }));
+
+  /** Droit à l'effacement : anonymise l'identité du patient en gardant les chiffres comptables. */
+  api.post('/patients/:id/anonymize', allow(), ah(async (req: AReq, res) => {
+    const p = await prisma.patient.findFirst({ where: { id: req.params.id, clinicId: req.auth.clinicId } });
+    if (!p) throw new HttpError(404, 'Patient introuvable');
+    await prisma.$transaction([
+      prisma.patient.update({ where: { id: p.id }, data: { firstName: 'Dossier', lastName: 'anonymisé', phone: null, address: null, emergencyContact: null, allergies: null, insuranceId: null, birthDate: null, vitals: Prisma.DbNull, status: 'ARCHIVED' } }),
+      prisma.treatment.updateMany({ where: { patientId: p.id }, data: { description: null, symptoms: null, diagnosis: null, prescriptions: null } }),
+    ]);
+    await audit(req.auth, 'PATIENT_ANONYMIZED', 'Patient', p.id);
+    res.json({ success: true });
   }));
 
   api.get('/platform/clinics', ah(async (req: AReq, res) => {

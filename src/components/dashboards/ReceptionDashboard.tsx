@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { UserPlus, Users, ArrowRight, Search, Download } from 'lucide-react';
+import { UserPlus, Users, ArrowRight, Search, Download, CalendarDays } from 'lucide-react';
+import { Agenda } from '../Agenda';
 import { useAuth } from '../../store/AuthContext';
 import { useToast } from '../../lib/toast';
 import { usePolling } from '../../lib/hooks';
@@ -15,7 +16,7 @@ const EMPTY = { firstName: '', lastName: '', age: '', gender: '', phone: '', eme
 export const ReceptionDashboard: React.FC = () => {
   const { api } = useAuth();
   const { notify } = useToast();
-  const [tab, setTab] = useState<'register' | 'history'>('register');
+  const [tab, setTab] = useState<'register' | 'agenda' | 'history'>('register');
   const [form, setForm] = useState(EMPTY);
   const [queue, setQueue] = useState<Patient[]>([]);
   const [busy, setBusy] = useState(false);
@@ -30,6 +31,13 @@ export const ReceptionDashboard: React.FC = () => {
     e.preventDefault();
     setBusy(true);
     try {
+      if (form.phone.trim().length >= 6) {
+        const same = await api<Patient[]>(`/api/patients?q=${encodeURIComponent(form.phone.trim())}&lite=1&limit=5`).catch(() => [] as Patient[]);
+        const dup = same.find(p => p.lastName.toLowerCase() === form.lastName.trim().toLowerCase());
+        if (dup && !window.confirm(`Un patient « ${fullName(dup)} » (${dup.fileNumber}) existe déjà avec ce numéro de téléphone.
+
+Créer quand même un nouveau dossier ?`)) { setBusy(false); return; }
+      }
       const p = await api<Patient>('/api/patients', { json: { ...form, age: form.age ? Number(form.age) : undefined, status: 'RECEPTION' } });
       notify(`${fullName(p)} enregistré(e), dossier ${p.fileNumber}`, 'success');
       setForm(EMPTY);
@@ -50,7 +58,7 @@ export const ReceptionDashboard: React.FC = () => {
       <FlowGuide currentStepId="reception" />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex rounded-2xl bg-slate-200/60 p-1" role="tablist" aria-label="Réception">
-          {[{ id: 'register', label: 'Enregistrement', icon: UserPlus }, { id: 'history', label: 'Recherche & archives', icon: Search }].map(t => (
+          {[{ id: 'register', label: 'Enregistrement', icon: UserPlus }, { id: 'agenda', label: 'Rendez-vous', icon: CalendarDays }, { id: 'history', label: 'Recherche & archives', icon: Search }].map(t => (
             <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id as any)} className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold ${tab === t.id ? 'bg-white text-emerald-900 shadow-sm' : 'text-slate-700 hover:text-slate-900'}`}>
               <t.icon size={16} aria-hidden /> {t.label}
             </button>
@@ -86,7 +94,7 @@ export const ReceptionDashboard: React.FC = () => {
             />
           </Panel>
         </div>
-      ) : <PatientHistory />}
+      ) : tab === 'agenda' ? <Agenda onArrived={a => { setForm(f => ({ ...EMPTY, firstName: a.name.split(' ')[0] ?? '', lastName: a.name.split(' ').slice(1).join(' '), phone: a.phone ?? '' })); setTab('register'); notify(`${a.name} est arrivé(e) : complétez son enregistrement`, 'info'); }} /> : <PatientHistory />}
 
       <ImportShareModal open={importOpen} onClose={() => setImportOpen(false)} />
     </div>

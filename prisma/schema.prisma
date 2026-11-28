@@ -40,6 +40,7 @@ model Clinic {
   invoices     Invoice[]
   sharesOut    PatientShare[] @relation("ShareSource")
   auditLogs    AuditLog[]
+  appointments Appointment[]
 
   @@index([isDemo, createdAt])
 }
@@ -152,6 +153,8 @@ model Invoice {
   status    String   // paid, pending, cancelled
   service   String?
   paidAt    DateTime?
+  /// Espèces, Orange Money, Wave, MTN MoMo, Moov Money, Carte, Assurance, Autre
+  paymentMethod String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -193,4 +196,39 @@ model AuditLog {
   createdAt DateTime @default(now())
 
   @@index([clinicId, createdAt])
+}
+
+/// Limitation de débit (anti-abus) : une ligne par clé (ex. "register:1.2.3.4") et par fenêtre
+model RateLimit {
+  key     String   @id
+  count   Int      @default(0)
+  resetAt DateTime
+}
+
+/// Réinitialisation de mot de passe administrateur (jeton à usage unique, valable 1 h, stocké haché)
+model PasswordReset {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+/// Rendez-vous (agenda de la réception)
+model Appointment {
+  id        String   @id @default(cuid())
+  clinicId  String
+  clinic    Clinic   @relation(fields: [clinicId], references: [id], onDelete: Cascade)
+  patientId String?
+  name      String
+  phone     String?
+  reason    String?
+  startsAt  DateTime
+  status    String   @default("scheduled") // scheduled, arrived, cancelled, missed
+  createdAt DateTime @default(now())
+
+  @@index([clinicId, startsAt])
 }

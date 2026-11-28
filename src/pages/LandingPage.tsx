@@ -8,6 +8,7 @@ import {
 import { Link, useDocumentTitle } from '../lib/router';
 import { useAuth } from '../store/AuthContext';
 import { Logo } from '../components/Logo';
+import { Photo } from '../components/Photo';
 
 const STATIONS = [
   { label: 'Réception', icon: Users },
@@ -97,14 +98,14 @@ export default function LandingPage() {
               </Link>
             </div>
           </div>
-          <LiveFlowBoard />
+          <HeroVisual />
         </section>
 
         {/* ----------------------------- Les 10 postes ----------------------------- */}
         <section aria-labelledby="postes-titre" className="border-y border-slate-200/70 bg-white">
           <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6">
             <h2 id="postes-titre" className="mb-5 text-center text-sm font-semibold text-slate-600">Un poste dédié pour chaque service, chacun avec son propre code PIN</h2>
-            <ul className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 lg:flex-wrap lg:justify-center lg:overflow-visible">
+            <ul tabIndex={0} aria-label="Liste des 10 postes" className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 lg:flex-wrap lg:justify-center lg:overflow-visible">
               {STATIONS.map(({ label, icon: Icon }) => (
                 <li key={label} className="flex shrink-0 snap-start items-center gap-2 rounded-full border border-slate-200 bg-[#f7faf8] px-4 py-2.5 text-sm font-semibold text-slate-800">
                   <Icon size={17} className="text-emerald-700" aria-hidden /> {label}
@@ -116,6 +117,7 @@ export default function LandingPage() {
 
         <JourneyTour />
         <FeatureBento />
+        <DailyLife />
         <SecuritySection />
         <GettingStarted />
         <Pricing />
@@ -123,15 +125,17 @@ export default function LandingPage() {
 
         {/* ------------------------------ CTA finale ------------------------------ */}
         <section className="mx-auto max-w-7xl px-4 pb-20 sm:px-6">
-          <div className="relative overflow-hidden rounded-[2rem] bg-emerald-800 px-6 py-14 text-center sm:px-12">
+          <div className="relative grid overflow-hidden rounded-[2rem] bg-emerald-800 lg:grid-cols-[1.1fr_1fr]"><div className="relative px-6 py-14 text-center sm:px-12 lg:text-left">
             <div className="pointer-events-none absolute -right-24 -top-24 size-80 rounded-full bg-emerald-600/40 blur-3xl" aria-hidden />
             <div className="pointer-events-none absolute -bottom-32 -left-16 size-80 rounded-full bg-teal-500/20 blur-3xl" aria-hidden />
             <h2 className="relative text-3xl font-bold tracking-tight text-white sm:text-4xl">Votre clinique peut être en ligne ce soir.</h2>
-            <p className="relative mx-auto mt-4 max-w-[48ch] text-lg text-emerald-50">Inscription en deux minutes, postes prêts immédiatement, gratuit pendant la phase de test.</p>
-            <div className="relative mt-8 flex flex-col justify-center gap-3 sm:flex-row">
+            <p className="relative mx-auto mt-4 max-w-[48ch] text-lg text-emerald-50 lg:mx-0">Inscription en deux minutes, postes prêts immédiatement, gratuit pendant la phase de test.</p>
+            <div className="relative mt-8 flex flex-col justify-center gap-3 sm:flex-row lg:justify-start">
               <Link to="/inscription" className="inline-flex h-14 items-center justify-center gap-2 rounded-2xl bg-white px-7 font-semibold text-emerald-900 hover:bg-emerald-50">Créer ma clinique <ArrowRight size={18} aria-hidden /></Link>
               <Link to="/demo" className="inline-flex h-14 items-center justify-center rounded-2xl border border-emerald-300/60 px-7 font-semibold text-white hover:bg-emerald-700">Essayer la démo</Link>
             </div>
+            </div>
+            <div className="hidden lg:block"><Photo name="06-directrice" width={2048} height={1365} sizes="40vw" alt="La directrice d'une clinique consulte une tablette" className="h-full w-full object-cover" /></div>
           </div>
         </section>
       </main>
@@ -142,12 +146,14 @@ export default function LandingPage() {
             <Logo size={30} withText />
             <p className="text-sm text-slate-600">Logiciel de gestion clinique, édité par Codorah.</p>
           </div>
-          <nav aria-label="Liens du pied de page" className="flex flex-wrap gap-x-6 gap-y-2 text-sm font-medium text-slate-700">
+          <nav aria-label="Liens du pied de page" className="flex flex-wrap gap-x-6 text-sm font-medium text-slate-700 [&_a]:inline-flex [&_a]:min-h-11 [&_a]:items-center">
             <a href="#parcours" className="hover:text-emerald-800">Parcours patient</a>
             <a href="#securite" className="hover:text-emerald-800">Sécurité</a>
             <a href="#faq" className="hover:text-emerald-800">FAQ</a>
             <Link to="/app" className="hover:text-emerald-800">Se connecter</Link>
-            <a href="mailto:contact@codorah.com" className="hover:text-emerald-800">contact@codorah.com</a>
+            <Link to="/confidentialite" className="hover:text-emerald-800">Confidentialité</Link>
+            <Link to="/cgu" className="hover:text-emerald-800">Conditions</Link>
+            <a href="mailto:clinic@codorah.com" className="hover:text-emerald-800">clinic@codorah.com</a>
           </nav>
         </div>
       </footer>
@@ -158,6 +164,47 @@ export default function LandingPage() {
 /* ========================================================================== */
 /* Tableau de flux en direct (aperçu réel, animé) : raconte le parcours patient */
 /* ========================================================================== */
+
+function HeroVisual() {
+  return (
+    <div className="relative lg:pb-44">
+      <div className="overflow-hidden rounded-3xl bg-emerald-100 shadow-xl shadow-emerald-900/10 ring-1 ring-slate-200">
+        <Photo name="01-accueil-hero" width={2048} height={1365} priority sizes="(min-width: 1024px) 560px, 100vw"
+          alt="Une infirmière prend la tension d'une patiente dans une salle de soins lumineuse" className="aspect-[4/3] w-full object-cover lg:aspect-[3/2]" />
+      </div>
+      <div className="mt-4 lg:absolute lg:bottom-0 lg:-left-10 lg:mt-0 lg:w-[86%]"><LiveFlowBoard /></div>
+    </div>
+  );
+}
+
+const DAILY = [
+  { name: '03-consultation', w: 2048, h: 2560, alt: 'Une médecin montre un dossier sur tablette à une patiente', title: 'Consultation', text: "Constantes, allergies et résultats sous les yeux du médecin." },
+  { name: '04-pharmacie', w: 2048, h: 2560, alt: 'Un pharmacien vérifie les médicaments sur un rayonnage', title: 'Pharmacie', text: "Les ordonnances arrivent et le stock se met à jour à chaque délivrance." },
+  { name: '05-caisse', w: 2048, h: 2048, alt: "Une caissière remet un reçu à un patient à l'accueil", title: 'Caisse', text: "Un paiement, un reçu imprimé, la sortie validée." },
+];
+
+function DailyLife() {
+  return (
+    <section aria-labelledby="quotidien-titre" className="bg-[#f7faf8] py-20 lg:py-28">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6">
+        <h2 id="quotidien-titre" className="max-w-[22ch] text-3xl font-bold tracking-tight sm:text-4xl">Pour les équipes, pas contre elles.</h2>
+        <p className="mt-4 max-w-[58ch] text-lg text-slate-700">Chaque poste ne voit que ce dont il a besoin. Moins de saisie répétée, plus de temps auprès des patients.</p>
+      </div>
+      <ul className="mx-auto mt-12 flex max-w-7xl snap-x snap-mandatory gap-5 overflow-x-auto px-4 pb-4 sm:px-6 md:grid md:grid-cols-[1.15fr_1fr_0.9fr] md:items-end md:overflow-visible" tabIndex={0} aria-label="Postes de la clinique en images">
+        {DAILY.map((p, i) => (
+          <motion.li key={p.name} initial={{ opacity: 0, y: 24 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, amount: 0.25 }} transition={{ duration: 0.6, delay: i * 0.08, ease: [0.16, 1, 0.3, 1] }}
+            className={`w-[78%] shrink-0 snap-center sm:w-[55%] md:w-auto ${i === 1 ? 'md:-translate-y-8' : ''}`}>
+            <div className="overflow-hidden rounded-3xl bg-slate-200">
+              <Photo name={p.name} width={p.w} height={p.h} alt={p.alt} sizes="(min-width: 768px) 33vw, 78vw" className={`w-full object-cover ${p.h > p.w ? 'aspect-[4/5]' : 'aspect-square'}`} />
+            </div>
+            <h3 className="mt-4 text-lg font-bold">{p.title}</h3>
+            <p className="mt-1 max-w-[34ch] text-slate-700">{p.text}</p>
+          </motion.li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 const BOARD_COLUMNS = [
   { key: 'acc', label: 'Accueil', icon: Users },
@@ -220,7 +267,7 @@ function LiveFlowBoard() {
                       className="rounded-xl border border-slate-200 bg-white px-2.5 py-2 shadow-sm"
                     >
                       <p className="truncate text-xs font-semibold text-slate-900">{p.name}</p>
-                      <p className="text-[11px] text-slate-500">{p.file}</p>
+                      <p className="text-xs text-slate-600">{p.file}</p>
                     </motion.li>
                   ))}
                 </ul>

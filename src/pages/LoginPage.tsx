@@ -7,7 +7,7 @@ import {
 import { useAuth, type UserRole } from '../store/AuthContext';
 import { Link, useDocumentTitle } from '../lib/router';
 import { Logo } from '../components/Logo';
-import { Field, Btn } from '../components/ui/field';
+import { Field, PasswordField, Btn } from '../components/ui/field';
 
 const WORKSTATIONS: { id: UserRole; label: string; icon: React.ElementType; color: string }[] = [
   { id: 'reception', label: 'Réception', icon: Users, color: 'bg-sky-600' },
@@ -28,7 +28,7 @@ export default function LoginPage() {
   useDocumentTitle('Connexion | ClinicFlow');
   const { loginWithPin, loginWithEmail, savedClinicCode, setSavedClinicCode } = useAuth();
   const [clinicInfo, setClinicInfo] = useState<{ name: string; code: string; city?: string; isDemo?: boolean } | null>(null);
-  const [step, setStep] = useState<Step>(savedClinicCode ? 'tiles' : 'code');
+  const [step, setStep] = useState<Step>(new URLSearchParams(window.location.search).get('reset') === 'ok' ? 'admin' : savedClinicCode ? 'tiles' : 'code');
   const [codeInput, setCodeInput] = useState('');
   const [role, setRole] = useState<UserRole | null>(null);
   const [pin, setPin] = useState('');
@@ -37,6 +37,7 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const resetOk = new URLSearchParams(window.location.search).get('reset') === 'ok';
 
   // Résout le code mémorisé sur ce poste pour afficher le nom de la clinique
   useEffect(() => {
@@ -209,10 +210,12 @@ export default function LoginPage() {
               <motion.section key="admin" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -12 }} aria-labelledby="t-admin">
                 <button onClick={back(savedClinicCode ? 'tiles' : 'code')} className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-700 hover:text-emerald-800"><ChevronLeft size={18} aria-hidden /> Retour</button>
                 <h1 id="t-admin" className="mt-6 text-3xl font-bold tracking-tight">Administration</h1>
+                {resetOk && <p role="status" className="mt-4 rounded-xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900 ring-1 ring-emerald-200">Mot de passe modifié. Vous pouvez vous connecter.</p>}
                 <p className="mt-2 text-slate-700">Connexion du responsable de la clinique.</p>
                 <form onSubmit={adminLogin} className="mt-8 space-y-5">
                   <Field label="E-mail" type="email" required value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" />
-                  <Field label="Mot de passe" type="password" required value={password} onChange={e => setPassword(e.target.value)} autoComplete="current-password" />
+                  <PasswordField label="Mot de passe" value={password} onChange={setPassword} autoComplete="current-password" />
+                  <Link to="/mot-de-passe-oublie" className="inline-flex min-h-11 items-center text-sm font-semibold text-emerald-800 underline underline-offset-4">Mot de passe oublié ?</Link>
                   {error && <p role="alert" className="rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-800 ring-1 ring-red-200">{error}</p>}
                   <Btn type="submit" variant="dark" size="lg" className="w-full" disabled={busy}>{busy ? 'Vérification…' : <>Se connecter <ArrowRight size={18} aria-hidden /></>}</Btn>
                 </form>

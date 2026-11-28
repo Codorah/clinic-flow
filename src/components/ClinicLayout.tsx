@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { Link } from '../lib/router';
+import { WifiOff } from 'lucide-react';
 
 export const WORKSTATION_LABELS: Record<string, string> = {
   admin: 'Administration', records: 'Archives patients', reception: 'Réception', nurse: 'Infirmerie', doctor: 'Consultation',
@@ -35,6 +36,12 @@ export const ClinicLayout: React.FC<{ children: React.ReactNode }> = ({ children
   const { role, activeWorkstation, user, clinic, logout, setWorkstation, openRecordsWithQuery } = useAuth();
   const [drawer, setDrawer] = useState(false);
   const [q, setQ] = useState('');
+  const [online, setOnline] = useState(navigator.onLine);
+  useEffect(() => {
+    const on = () => setOnline(true), off = () => setOnline(false);
+    window.addEventListener('online', on); window.addEventListener('offline', off);
+    return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); };
+  }, []);
 
   const visible = MENU.filter(m => role === 'admin' || m.id === role || (m.id === 'records' && RECORDS_ROLES.includes(role!)));
   const canSearch = RECORDS_ROLES.includes(role!);
@@ -113,6 +120,11 @@ export const ClinicLayout: React.FC<{ children: React.ReactNode }> = ({ children
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
+        {!online && (
+          <div role="alert" className="flex items-center justify-center gap-2 bg-red-700 px-4 py-2 text-center text-sm font-semibold text-white">
+            <WifiOff size={16} aria-hidden /> Connexion perdue. Ne quittez pas cette page : les actions seront possibles dès le retour d'Internet.
+          </div>
+        )}
         {clinic?.isDemo && (
           <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 bg-amber-100 px-4 py-2 text-center text-sm text-amber-950">
             <span className="inline-flex items-center gap-1.5 font-semibold"><Sparkles size={15} aria-hidden /> Clinique de démonstration</span>

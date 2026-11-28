@@ -28,7 +28,7 @@ export const AdminDashboard: React.FC = () => {
   ];
   return (
     <div className="space-y-6 pb-12">
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto [mask-image:linear-gradient(to_right,black_88%,transparent)] sm:[mask-image:none]">
         <div role="tablist" aria-label="Administration" className="inline-flex min-w-max rounded-2xl bg-slate-200/60 p-1">
           {tabs.map(t => (
             <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={`rounded-xl px-4 py-2.5 text-sm font-semibold ${tab === t.id ? 'bg-white text-emerald-900 shadow-sm' : 'text-slate-700 hover:text-slate-900'}`}>{t.label}</button>
@@ -380,7 +380,7 @@ function ClinicSettings() {
 
 const ACTION_LABELS: Record<string, string> = {
   LOGIN: 'Connexion', CLINIC_CREATED: 'Clinique créée', CLINIC_UPDATED: 'Paramètres modifiés', USER_CREATED: 'Compte créé', USER_DELETED: 'Compte supprimé',
-  PIN_RESET: 'PIN réinitialisé', PATIENT_CREATED: 'Patient enregistré', PATIENT_MOVED: 'Patient orienté', TREATMENT_CREATED: 'Acte enregistré',
+  PIN_RESET: 'PIN réinitialisé', PATIENT_CREATED: 'Patient enregistré', APPOINTMENT_CREATED: 'Rendez-vous créé', PATIENT_ANONYMIZED: 'Dossier anonymisé', PATIENT_MOVED: 'Patient orienté', TREATMENT_CREATED: 'Acte enregistré',
   INVOICE_CREATED: 'Facture émise', INVOICE_PAID: 'Facture encaissée', INVOICE_CANCELLED: 'Facture annulée', PHARMACY_DISPENSE: 'Délivrance pharmacie',
   CATALOG_CREATED: 'Article ajouté', CATALOG_UPDATED: 'Article modifié', SHARE_CREATED: 'Code de transfert créé', SHARE_REVOKED: 'Code révoqué',
   SHARE_IMPORTED: 'Dossier importé', SHARE_USED: 'Dossier transféré', DATA_EXPORTED: 'Export des données',

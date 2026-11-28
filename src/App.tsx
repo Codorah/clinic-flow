@@ -7,6 +7,10 @@ import { SplashScreen } from './components/SplashScreen';
 const LandingPage = lazy(() => import('./pages/LandingPage'));
 const SignupPage = lazy(() => import('./pages/SignupPage'));
 const ClinicApp = lazy(() => import('./pages/ClinicApp'));
+const ForgotPasswordPage = lazy(() => import('./pages/AuthPages').then(m => ({ default: m.ForgotPasswordPage })));
+const ResetPasswordPage = lazy(() => import('./pages/AuthPages').then(m => ({ default: m.ResetPasswordPage })));
+const PrivacyPage = lazy(() => import('./pages/LegalPages').then(m => ({ default: m.PrivacyPage })));
+const TermsPage = lazy(() => import('./pages/LegalPages').then(m => ({ default: m.TermsPage })));
 
 function DemoStart() {
   const { startDemo } = useAuth();
@@ -39,6 +43,10 @@ export default function App() {
   let page: React.ReactNode;
   if (path === '/inscription') page = <SignupPage />;
   else if (path === '/demo') page = <DemoStart />;
+  else if (path === '/mot-de-passe-oublie') page = <ForgotPasswordPage />;
+  else if (path === '/reinitialiser') page = <ResetPasswordPage />;
+  else if (path === '/confidentialite') page = <PrivacyPage />;
+  else if (path === '/cgu') page = <TermsPage />;
   else if (path === '/app' || path.startsWith('/app/') || path === '/connexion') page = <ClinicApp />;
   else page = <LandingPage />;
 

@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { History, Search, Share2, Printer, Download, X, Link2Off, RefreshCw } from 'lucide-react';
+import { History, Search, Share2, Printer, Download, X, Link2Off, RefreshCw, FileText, EyeOff } from 'lucide-react';
 import { useAuth } from '../store/AuthContext';
 import { useToast } from '../lib/toast';
 import { SelectField, Btn, EmptyState, Skeleton } from './ui/field';
 import { Panel, VitalsGrid, HistoryTimeline, AllergyBanner, type Patient } from './dashboards/shared';
-import { STATUS_LABELS, date, dateTime, fullName, money } from '../lib/format';
+import { STATUS_LABELS, date, dateTime, fullName, money, latestConsultation } from '../lib/format';
+import { Modal } from './ui/modal';
 import { ShareModal, ImportShareModal } from './SharingModals';
 import { printArea } from '../lib/print';
 import { useEscape } from '../lib/hooks';
@@ -21,6 +22,7 @@ export const PatientHistory: React.FC = () => {
   const [shareFor, setShareFor] = useState<Patient | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [shares, setShares] = useState<any[]>([]);
+  const [rx, setRx] = useState(false);
   const currency = clinic?.currency ?? 'FCFA';
   const canShare = role === 'admin' || role === 'doctor' || role === 'reception';
   useEscape(() => setSelected(null), !!selected);
@@ -55,6 +57,14 @@ export const PatientHistory: React.FC = () => {
 
   const revoke = async (id: string) => {
     try { await api(`/api/shares/${id}`, { method: 'DELETE' }); notify('Code de transfert révoqué', 'success'); load(); }
+    catch (e: any) { notify(e.message, 'error'); }
+  };
+
+  const anonymize = async (p: Patient) => {
+    if (!window.confirm(`Anonymiser définitivement le dossier de ${fullName(p)} ?
+
+L'identité, les coordonnées et les textes cliniques seront effacés. Les montants facturés sont conservés. Cette action est irréversible.`)) return;
+    try { await api(`/api/patients/${p.id}/anonymize`, { method: 'POST' }); notify('Dossier anonymisé', 'success'); setSelected(null); load(); }
     catch (e: any) { notify(e.message, 'error'); }
   };
 
@@ -131,6 +141,8 @@ export const PatientHistory: React.FC = () => {
               <p className="text-sm text-slate-600">Créé le {date(selected.createdAt)}{selected.importedFrom ? ` · importé de ${selected.importedFrom}` : ''}</p>
             </div>
             <div className="no-print flex flex-wrap gap-2">
+              {latestConsultation(selected.treatments)?.prescriptions && <Btn variant="secondary" onClick={() => setRx(true)}><FileText size={16} aria-hidden /> Ordonnance</Btn>}
+              {role === 'admin' && selected.lastName !== 'anonymisé' ? <Btn variant="ghost" onClick={() => anonymize(selected)} aria-label="Anonymiser ce dossier"><EyeOff size={16} aria-hidden /></Btn> : null}
               {canShare && <Btn variant="secondary" onClick={() => setShareFor(selected)}><Share2 size={16} aria-hidden /> Transférer</Btn>}
               <Btn variant="secondary" onClick={printArea}><Printer size={16} aria-hidden /> Imprimer</Btn>
               <Btn variant="ghost" onClick={() => setSelected(null)} aria-label="Fermer le dossier"><X size={18} aria-hidden /></Btn>
@@ -160,6 +172,27 @@ export const PatientHistory: React.FC = () => {
         </section>
       )}
 
+      <Modal open={rx && !!selected} onClose={() => setRx(false)} title="Ordonnance" size="md">
+        {selected && (() => {
+          const c = latestConsultation(selected.treatments);
+          return (
+            <div>
+              <div className="print-area p-2 text-sm">
+                <div className="text-center"><p className="text-lg font-bold">{clinic?.name}</p>{(clinic?.city || clinic?.phone) && <p className="text-slate-600">{[clinic?.city, clinic?.phone].filter(Boolean).join(' · ')}</p>}</div>
+                <div className="my-4 border-t border-slate-300" />
+                <p><span className="font-semibold">Patient :</span> {fullName(selected)}{selected.age != null ? `, ${selected.age} ans` : ''}</p>
+                <p><span className="font-semibold">Date :</span> {c ? dateTime(c.createdAt) : date(new Date())}</p>
+                {selected.allergies && <p className="mt-1 font-semibold text-red-800">Allergies : {selected.allergies}</p>}
+                <p className="mt-5 font-semibold">Prescription</p>
+                <p className="mt-1 whitespace-pre-line text-base">{c?.prescriptions}</p>
+                {c?.description && <p className="mt-3 whitespace-pre-line">{c.description}</p>}
+                <p className="mt-10 text-right text-slate-600">Signature et cachet du médecin</p>
+              </div>
+              <Btn className="mt-6 w-full" size="lg" variant="dark" onClick={printArea}><Printer size={18} aria-hidden /> Imprimer l'ordonnance</Btn>
+            </div>
+          );
+        })()}
+      </Modal>
       <ShareModal patient={shareFor} open={!!shareFor} onClose={() => { setShareFor(null); load(); }} />
       <ImportShareModal open={importOpen} onClose={() => setImportOpen(false)} onImported={load} />
     </div>

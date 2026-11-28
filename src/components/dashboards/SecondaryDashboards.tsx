@@ -14,7 +14,8 @@ import { STATUS_LABELS, dateTime, fullName, isToday, latestConsultation, money, 
 import { printArea } from '../../lib/print';
 
 interface CatalogItem { id: string; name: string; price: number; category?: string; stock: number; minStock: number }
-interface Invoice { id: string; patientId: string; amount: number; status: string; service?: string; createdAt: string; paidAt?: string; updatedAt: string; patient?: { firstName: string; lastName: string; fileNumber?: string; status?: string } }
+const PAYMENT_METHODS = ['Espèces', 'Orange Money', 'Wave', 'MTN MoMo', 'Moov Money', 'Carte bancaire', 'Assurance', 'Autre'];
+interface Invoice { paymentMethod?: string; id: string; patientId: string; amount: number; status: string; service?: string; createdAt: string; paidAt?: string; updatedAt: string; patient?: { firstName: string; lastName: string; fileNumber?: string; status?: string } }
 
 /** Charge une file de patients (avec dossier complet) + le nombre de comptes rendus du jour. */
 function useStationQueue(status: string, treatmentType: string) {
@@ -249,6 +250,7 @@ export const CashierDashboard: React.FC = () => {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [selId, setSelId] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<Invoice | null>(null);
+  const [method, setMethod] = useState('Espèces');
   const [busy, setBusy] = useState(false);
 
   const load = () => api<Invoice[]>('/api/invoices?status=pending,paid').then(setInvoices).catch(() => {});
@@ -261,8 +263,8 @@ export const CashierDashboard: React.FC = () => {
   const pay = async (inv: Invoice) => {
     setBusy(true);
     try {
-      const r = await api<{ discharged: boolean; remaining: number }>(`/api/invoices/${inv.id}/pay`, { method: 'POST' });
-      setReceipt({ ...inv, status: 'paid', paidAt: new Date().toISOString() });
+      const r = await api<{ discharged: boolean; remaining: number }>(`/api/invoices/${inv.id}/pay`, { json: { paymentMethod: method } });
+      setReceipt({ ...inv, status: 'paid', paidAt: new Date().toISOString(), paymentMethod: method });
       notify(r.discharged ? 'Paiement enregistré, sortie du patient validée' : r.remaining ? `Paiement enregistré. ${r.remaining} autre(s) facture(s) en attente pour ce patient.` : 'Paiement enregistré', 'success');
       setSelId(null);
       load();
@@ -315,6 +317,9 @@ export const CashierDashboard: React.FC = () => {
             {selected.patient?.status && selected.patient.status !== 'CASHIER_WAITING' && (
               <p className="mt-4 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-950 ring-1 ring-amber-200">Le patient est encore au poste « {STATUS_LABELS[selected.patient.status] ?? selected.patient.status} ». Le paiement est possible, mais sa sortie ne sera validée qu'à la fin de son parcours.</p>
             )}
+            <SelectField className="mt-5" label="Mode de paiement" value={method} onChange={e => setMethod(e.target.value)}>
+              {PAYMENT_METHODS.map(m => <option key={m}>{m}</option>)}
+            </SelectField>
             <div className="mt-6 flex flex-col gap-3 sm:flex-row">
               <Btn size="lg" className="flex-1" disabled={busy} onClick={() => pay(selected)}>{busy ? 'Enregistrement…' : 'Encaisser et éditer le reçu'}</Btn>
               <Btn size="lg" variant="secondary" onClick={() => cancel(selected)}><Ban size={16} aria-hidden /> Annuler la facture</Btn>
@@ -350,6 +355,7 @@ export const CashierDashboard: React.FC = () => {
               <dl className="space-y-2">
                 <div className="flex justify-between gap-3"><dt className="text-slate-600">Patient</dt><dd className="font-semibold">{fullName(receipt.patient)}</dd></div>
                 <div className="flex justify-between gap-3"><dt className="text-slate-600">Dossier</dt><dd>{receipt.patient?.fileNumber}</dd></div>
+                {receipt.paymentMethod && <div className="flex justify-between gap-3"><dt className="text-slate-600">Paiement</dt><dd>{receipt.paymentMethod}</dd></div>}
                 <div className="flex justify-between gap-3"><dt className="text-slate-600">Date</dt><dd>{dateTime(receipt.paidAt ?? new Date())}</dd></div>
                 <div className="flex justify-between gap-3"><dt className="text-slate-600">Prestations</dt><dd className="text-right">{receipt.service || 'Prestations cliniques'}</dd></div>
               </dl>
@@ -470,8 +476,8 @@ export const AccountingDashboard: React.FC = () => {
   const statusLabel: Record<string, string> = { paid: 'Payée', pending: 'En attente', cancelled: 'Annulée' };
 
   const exportCsv = () => {
-    const rows = [['Date', 'Patient', 'Dossier', 'Prestations', 'Montant', 'Statut', 'Payée le']].concat(
-      filtered.map(i => [new Date(i.createdAt).toLocaleString('fr-FR'), fullName(i.patient), i.patient?.fileNumber ?? '', i.service ?? '', String(i.amount), statusLabel[i.status] ?? i.status, i.paidAt ? new Date(i.paidAt).toLocaleString('fr-FR') : '']),
+    const rows = [['Date', 'Patient', 'Dossier', 'Prestations', 'Montant', 'Statut', 'Payée le', 'Mode de paiement']].concat(
+      filtered.map(i => [new Date(i.createdAt).toLocaleString('fr-FR'), fullName(i.patient), i.patient?.fileNumber ?? '', i.service ?? '', String(i.amount), statusLabel[i.status] ?? i.status, i.paidAt ? new Date(i.paidAt).toLocaleString('fr-FR') : '', i.paymentMethod ?? '']),
     );
     const csv = '﻿' + rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\n');
     const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })), download: `factures-${clinic?.slug ?? 'clinique'}.csv` });

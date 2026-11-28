@@ -32,11 +32,11 @@ export function ColumnChart({ data, color, format, title, unitLabel }: {
                 onMouseEnter={() => setHover(i)} onFocus={() => setHover(i)} onBlur={() => setHover(null)} tabIndex={0}
                 aria-label={`${d.day} : ${format(d.value)}`}>
                 {i === maxIdx && hover === null && (
-                  <span className="absolute text-xs font-semibold tabular-nums text-slate-800" style={{ bottom: h + 4 }}>{format(d.value)}</span>
+                  <span className={`absolute whitespace-nowrap text-xs font-semibold tabular-nums text-slate-800 ${i >= data.length - 2 ? 'right-0' : ''}`} style={{ bottom: h + 4 }}>{format(d.value)}</span>
                 )}
                 <div className="w-full max-w-6 rounded-t-[4px] transition-opacity" style={{ height: h, background: color, opacity: hover === null || hover === i ? 1 : 0.45 }} />
                 {hover === i && (
-                  <div role="tooltip" className="pointer-events-none absolute z-10 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs text-white shadow-lg" style={{ bottom: h + 8 }}>
+                  <div role="tooltip" className={`pointer-events-none absolute z-10 whitespace-nowrap rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs text-white shadow-lg ${i >= data.length - 2 ? 'right-0' : i <= 1 ? 'left-0' : ''}`} style={{ bottom: h + 8 }}>
                     <span className="block text-slate-300">{d.day}</span>
                     <span className="font-semibold tabular-nums">{format(d.value)}</span>
                   </div>
