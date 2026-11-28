@@ -1,4 +1,5 @@
 // Session multi-cliniques : utilisateur + clinique courante + poste actif.
+import { applyOverlay, describe, findPatientInCache, isQueueable, newId, outboxAdd, outboxReady } from '../lib/outbox';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 export type UserRole = 'admin' | 'reception' | 'nurse' | 'doctor' | 'lab' | 'radiology' | 'pharmacy' | 'accounting' | 'cashier' | 'hospitalization' | 'records' | 'surgery';
@@ -76,14 +77,45 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const api = useCallback(async <T,>(url: string, options: RequestInit & { json?: unknown } = {}) => {
     const { json, ...rest } = options;
+    const method = (json !== undefined ? rest.method || 'POST' : rest.method || 'GET').toUpperCase();
+    const queueable = isQueueable(method, url);
+    let body: any = json !== undefined ? json : rest.body ? JSON.parse(String(rest.body)) : undefined;
+
+    // Écriture : clé d'idempotence + heure d'origine + identifiant patient fourni par l'appareil
+    const headers: Record<string, string> = { ...((rest.headers as Record<string, string>) || {}) };
+    const createdAt = new Date().toISOString();
+    const idemKey = newId();
+    if (queueable) {
+      headers['Idempotency-Key'] = idemKey;
+      headers['X-Client-Time'] = createdAt;
+      if (method === 'POST' && url === '/api/patients' && body && !body.id) body = { ...body, id: newId() };
+    }
+    const init: RequestInit = { ...rest, method, headers, body: body !== undefined && method !== 'GET' ? JSON.stringify(body) : undefined };
+
+    const enqueue = async () => {
+      const u: any = (() => { try { return JSON.parse(localStorage.getItem(USER_KEY) || '{}'); } catch { return {}; } })();
+      await outboxAdd({ id: newId(), idemKey, clinicId: u.clinicId, userId: u.id, method, url, body, label: describe(method, url, body), createdAt, attempts: 0, status: 'pending' });
+      window.dispatchEvent(new CustomEvent('cf-queued'));
+      return (method === 'POST' && url === '/api/patients' ? { ...body, treatments: [], invoices: [], fileNumber: null, createdAt, updatedAt: createdAt, queued: true } : { queued: true }) as T;
+    };
+
+    if (queueable && !navigator.onLine) return enqueue();
+
     let res: Response;
     try {
-      res = await apiFetch(url, json !== undefined ? { ...rest, method: rest.method || 'POST', body: JSON.stringify(json) } : rest);
+      const ctl = new AbortController();
+      const timer = queueable ? setTimeout(() => ctl.abort(), 15000) : undefined; // connexion « fantôme » : on met en attente
+      try { res = await apiFetch(url, { ...init, signal: ctl.signal }); } finally { if (timer) clearTimeout(timer); }
     } catch {
+      if (queueable) return enqueue();
+      // Lecture hors connexion d'un dossier jamais ouvert : on le retrouve dans les listes déjà chargées
+      const pid = method === 'GET' ? url.match(/^\/api\/patients\/([^/?]+)$/)?.[1] : undefined;
+      if (pid) { const p = await findPatientInCache(pid); if (p) { await outboxReady; return applyOverlay(url, p) as T; } }
       throw new Error('Connexion impossible. Vérifiez votre accès Internet.');
     }
     const data = await res.json().catch(() => null);
     if (!res.ok) throw new Error(data?.error || `Erreur ${res.status}`);
+    if (method === 'GET') { await outboxReady; return applyOverlay(url, data) as T; }
     return data as T;
   }, [apiFetch]);
 

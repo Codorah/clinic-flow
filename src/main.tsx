@@ -7,6 +7,7 @@ import './index.css';
 import { AuthProvider } from './store/AuthContext';
 import { ToastProvider } from './lib/toast';
 import { InstallProvider } from './lib/install';
+import { SyncProvider } from './lib/sync';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -15,7 +16,9 @@ createRoot(document.getElementById('root')!).render(
       <ToastProvider>
         <AuthProvider>
           <InstallProvider>
-            <App />
+            <SyncProvider>
+              <App />
+            </SyncProvider>
           </InstallProvider>
         </AuthProvider>
       </ToastProvider>

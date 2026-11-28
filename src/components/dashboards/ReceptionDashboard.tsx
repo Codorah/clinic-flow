@@ -39,7 +39,7 @@ export const ReceptionDashboard: React.FC = () => {
 Créer quand même un nouveau dossier ?`)) { setBusy(false); return; }
       }
       const p = await api<Patient>('/api/patients', { json: { ...form, age: form.age ? Number(form.age) : undefined, status: 'RECEPTION' } });
-      notify(`${fullName(p)} enregistré(e), dossier ${p.fileNumber}`, 'success');
+      notify((p as any).queued ? `${fullName(p)} enregistré(e) sur cet appareil. Le numéro de dossier sera attribué à la synchronisation.` : `${fullName(p)} enregistré(e), dossier ${p.fileNumber}`, 'success');
       setForm(EMPTY);
       load();
     } catch (err: any) { notify(err.message, 'error'); }

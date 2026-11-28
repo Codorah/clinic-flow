@@ -232,3 +232,11 @@ model Appointment {
 
   @@index([clinicId, startsAt])
 }
+
+/// Clés d'idempotence : une action envoyée plusieurs fois (reprise après coupure) n'est appliquée qu'une fois
+model IdempotencyKey {
+  key       String   @id
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}

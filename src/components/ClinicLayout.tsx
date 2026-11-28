@@ -7,6 +7,7 @@ import {
 import { Logo } from './Logo';
 import { Link } from '../lib/router';
 import { useInstall } from '../lib/install';
+import { SyncStatus, useSync } from '../lib/sync';
 import { Download } from 'lucide-react';
 import { WifiOff } from 'lucide-react';
 
@@ -39,6 +40,7 @@ export const ClinicLayout: React.FC<{ children: React.ReactNode }> = ({ children
   const [drawer, setDrawer] = useState(false);
   const [q, setQ] = useState('');
   const install = useInstall();
+  const sync = useSync();
   const [online, setOnline] = useState(navigator.onLine);
   useEffect(() => {
     const on = () => setOnline(true), off = () => setOnline(false);
@@ -88,7 +90,11 @@ export const ClinicLayout: React.FC<{ children: React.ReactNode }> = ({ children
           <p className="truncate text-xs text-slate-600">{WORKSTATION_LABELS[role || ''] ?? role}</p>
         </div>
       </div>
-      <button onClick={logout} className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-red-50 hover:text-red-700">
+      <button onClick={() => { if (sync.pending > 0 && !window.confirm(`${sync.pending} action(s) n'ont pas encore été envoyées au serveur.
+
+Elles resteront sur cet appareil et partiront à votre prochaine connexion à cette clinique.
+
+Se déconnecter quand même ?`)) return; logout(); }} className="flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-700 transition-colors hover:bg-red-50 hover:text-red-700">
         <LogOut size={18} aria-hidden /> Déconnexion
       </button>
     </div>
@@ -125,7 +131,7 @@ export const ClinicLayout: React.FC<{ children: React.ReactNode }> = ({ children
       <div className="flex min-w-0 flex-1 flex-col">
         {!online && (
           <div role="alert" className="flex items-center justify-center gap-2 bg-red-700 px-4 py-2 text-center text-sm font-semibold text-white">
-            <WifiOff size={16} aria-hidden /> Connexion perdue. Ne quittez pas cette page : les actions seront possibles dès le retour d'Internet.
+            <WifiOff size={16} aria-hidden /> Pas d'Internet. Continuez à travailler : vos actions sont gardées sur cet appareil et envoyées dès le retour de la connexion.
           </div>
         )}
         {clinic?.isDemo && (
@@ -140,15 +146,16 @@ export const ClinicLayout: React.FC<{ children: React.ReactNode }> = ({ children
             <Menu size={22} aria-hidden />
           </button>
           <h1 className="truncate text-lg font-bold tracking-tight text-slate-900">{WORKSTATION_LABELS[activeWorkstation || ''] ?? 'Session active'}</h1>
+          <span className="ml-auto"><SyncStatus /></span>
           {!install.installed && (
-            <button onClick={install.openInstall} className={`inline-flex h-10 items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-sm font-semibold text-emerald-900 hover:bg-emerald-100 ${canSearch ? '' : 'ml-auto'}`} aria-label="Installer l'application">
+            <button onClick={install.openInstall} className="inline-flex h-10 items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-sm font-semibold text-emerald-900 hover:bg-emerald-100" aria-label="Installer l'application">
               <Download size={16} aria-hidden /> <span className="hidden sm:inline">Installer</span>
             </button>
           )}
           {canSearch && (
             <form
               role="search"
-              className="relative hidden w-72 sm:block"
+              className="relative hidden w-64 sm:block"
               onSubmit={e => { e.preventDefault(); if (q.trim()) { openRecordsWithQuery(q.trim()); setQ(''); } }}
             >
               <label htmlFor="global-search" className="sr-only">Rechercher un patient</label>

@@ -263,9 +263,9 @@ export const CashierDashboard: React.FC = () => {
   const pay = async (inv: Invoice) => {
     setBusy(true);
     try {
-      const r = await api<{ discharged: boolean; remaining: number }>(`/api/invoices/${inv.id}/pay`, { json: { paymentMethod: method } });
+      const r = await api<{ discharged?: boolean; remaining?: number; queued?: boolean }>(`/api/invoices/${inv.id}/pay`, { json: { paymentMethod: method } });
       setReceipt({ ...inv, status: 'paid', paidAt: new Date().toISOString(), paymentMethod: method });
-      notify(r.discharged ? 'Paiement enregistré, sortie du patient validée' : r.remaining ? `Paiement enregistré. ${r.remaining} autre(s) facture(s) en attente pour ce patient.` : 'Paiement enregistré', 'success');
+      notify(r.queued ? "Paiement enregistré sur cet appareil. Il sera envoyé dès le retour d'Internet." : r.discharged ? 'Paiement enregistré, sortie du patient validée' : r.remaining ? `Paiement enregistré. ${r.remaining} autre(s) facture(s) en attente pour ce patient.` : 'Paiement enregistré', 'success');
       setSelId(null);
       load();
     } catch (e: any) { notify(e.message, 'error'); }

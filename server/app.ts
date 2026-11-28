@@ -85,6 +85,15 @@ async function rateLimit(req: Request, name: string, max: number, windowSec: num
   if (row.count > max) throw new HttpError(429, 'Trop de tentatives depuis votre connexion. Réessayez plus tard.');
 }
 
+/** Heure à laquelle l'action a réellement eu lieu sur l'appareil (utile après une coupure Internet). */
+function clientTime(req: Request): Date {
+  const raw = req.header('x-client-time');
+  const t = raw ? new Date(raw).getTime() : NaN;
+  const now = Date.now();
+  return Number.isFinite(t) && t <= now + 60000 && t >= now - 3 * 86400000 ? new Date(Math.min(t, now)) : new Date(now);
+}
+const CLIENT_ID = /^[A-Za-z0-9_-]{16,40}$/;
+
 const PAYMENT_METHODS = ['Espèces', 'Orange Money', 'Wave', 'MTN MoMo', 'Moov Money', 'Carte bancaire', 'Assurance', 'Autre'];
 
 async function sendMail(to: string, subject: string, html: string) {
@@ -458,6 +467,29 @@ export function createApp() {
 
   api.use(requireAuth);
 
+  /**
+   * Idempotence : le client joint un en-tête Idempotency-Key à chaque action écrite en différé.
+   * Si la clé a déjà été traitée avec succès, on répond OK sans rejouer l'action (pas de double encaissement,
+   * pas de double décompte de stock). La clé n'est mémorisée qu'après un succès.
+   */
+  api.use((req: Request, res: Response, next: NextFunction) => {
+    const raw = req.header('idempotency-key');
+    if (!raw || !['POST', 'PUT', 'DELETE', 'PATCH'].includes(req.method)) return next();
+    if (!/^[A-Za-z0-9_-]{8,80}$/.test(raw)) return next(new HttpError(400, "Clé d'idempotence invalide"));
+    const key = `${(req as AReq).auth.clinicId}:${raw}`;
+    prisma.idempotencyKey.findUnique({ where: { key } }).then(existing => {
+      if (existing) return res.status(200).json({ replayed: true });
+      res.on('finish', () => {
+        if (res.statusCode >= 200 && res.statusCode < 300) {
+          prisma.idempotencyKey.create({ data: { key } }).catch(() => {});
+          // ménage opportuniste : on garde les clés 7 jours
+          if (Math.random() < 0.02) prisma.idempotencyKey.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - 7 * 86400000) } } }).catch(() => {});
+        }
+      });
+      next();
+    }).catch(next);
+  });
+
   api.get('/auth/me', ah(async (req: AReq, res) => {
     const user = await prisma.user.findUnique({ where: { id: req.auth.userId }, include: { clinic: true } });
     res.json({ user: publicUser(user), clinic: publicClinic(user!.clinic), platformAdmin: !!user?.email && PLATFORM_ADMINS.includes(user.email.toLowerCase()) });
@@ -635,10 +667,20 @@ export function createApp() {
   api.post('/patients', allow('reception'), ah(async (req: AReq, res) => {
     const data = sanitizePatient(req.body, false);
     data.status = data.status || 'RECEPTION';
+    // Création en différé : l'appareil fournit l'identifiant, ce qui permet d'enchaîner d'autres actions avant la synchronisation
+    const clientId = typeof req.body.id === 'string' && CLIENT_ID.test(req.body.id) ? req.body.id : undefined;
+    if (clientId) {
+      const existing = await prisma.patient.findUnique({ where: { id: clientId } });
+      if (existing) {
+        if (existing.clinicId !== req.auth.clinicId) throw new HttpError(409, 'Identifiant déjà utilisé');
+        return res.status(200).json(existing); // reprise d'une création déjà enregistrée
+      }
+    }
+    const createdAt = clientTime(req);
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
         const p = await prisma.patient.create({
-          data: { ...data, clinicId: req.auth.clinicId, createdById: req.auth.userId, fileNumber: await nextFileNumber(req.auth.clinicId) + (attempt ? `-${randomCode(2)}` : '') },
+          data: { ...data, ...(clientId ? { id: clientId } : {}), createdAt, clinicId: req.auth.clinicId, createdById: req.auth.userId, fileNumber: await nextFileNumber(req.auth.clinicId) + (attempt ? `-${randomCode(2)}` : '') },
         });
         await audit(req.auth, 'PATIENT_CREATED', 'Patient', p.id, `${p.firstName} ${p.lastName}`);
         return res.status(201).json(p);
@@ -713,7 +755,7 @@ export function createApp() {
     if (!patient) throw new HttpError(404, 'Patient introuvable');
     const t = await prisma.treatment.create({
       data: {
-        clinicId: req.auth.clinicId, patientId: patient.id, authorName: req.auth.name,
+        createdAt: clientTime(req), clinicId: req.auth.clinicId, patientId: patient.id, authorName: req.auth.name,
         type: str(d.type, 40) || 'NOTE', status: str(d.status, 20) || 'completed',
         description: str(d.description, 4000), symptoms: str(d.symptoms, 2000), diagnosis: str(d.diagnosis, 2000), prescriptions: str(d.prescriptions, 2000),
       },
@@ -736,7 +778,7 @@ export function createApp() {
     if (!patient) throw new HttpError(404, 'Patient introuvable');
     const amount = parseFloat(req.body.amount);
     if (!Number.isFinite(amount) || amount <= 0 || amount > 1e9) throw new HttpError(400, 'Montant invalide');
-    const inv = await prisma.invoice.create({ data: { clinicId: req.auth.clinicId, patientId: patient.id, amount, status: 'pending', service: str(req.body.service, 500) } });
+    const inv = await prisma.invoice.create({ data: { createdAt: clientTime(req), clinicId: req.auth.clinicId, patientId: patient.id, amount, status: 'pending', service: str(req.body.service, 500) } });
     await audit(req.auth, 'INVOICE_CREATED', 'Invoice', inv.id, `${amount}`);
     res.status(201).json(inv);
   }));
@@ -753,7 +795,7 @@ export function createApp() {
     const inv = await prisma.invoice.findFirst({ where: { id: req.params.id, clinicId: req.auth.clinicId }, include: { patient: true } });
     if (!inv) throw new HttpError(404, 'Facture introuvable');
     if (inv.status !== 'pending') throw new HttpError(409, 'Cette facture n\'est plus en attente');
-    const paid = await prisma.invoice.update({ where: { id: inv.id }, data: { status: 'paid', paidAt: new Date(), paymentMethod: PAYMENT_METHODS.includes(req.body?.paymentMethod) ? req.body.paymentMethod : 'Espèces' } });
+    const paid = await prisma.invoice.update({ where: { id: inv.id }, data: { status: 'paid', paidAt: clientTime(req), paymentMethod: PAYMENT_METHODS.includes(req.body?.paymentMethod) ? req.body.paymentMethod : 'Espèces' } });
     const remaining = await prisma.invoice.count({ where: { patientId: inv.patientId, status: 'pending' } });
     let discharged = false;
     if (remaining === 0 && inv.patient.status === 'CASHIER_WAITING') {
