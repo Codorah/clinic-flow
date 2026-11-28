@@ -55,6 +55,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [searchQuery, setSearchQuery] = useState('');
 
   const clearSession = useCallback(() => {
+    // Sur un appareil partagé, rien de médical ne doit rester en cache après la déconnexion
+    if ('caches' in window) caches.delete('cf-api-cache').catch(() => {});
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(USER_KEY);
     setUser(null);
@@ -86,6 +88,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [apiFetch]);
 
   const applySession = (token: string, u: SessionUser, c: Clinic) => {
+    if ('caches' in window) caches.delete('cf-api-cache').catch(() => {});
     localStorage.setItem(TOKEN_KEY, token);
     localStorage.setItem(USER_KEY, JSON.stringify(u));
     localStorage.setItem(CLINIC_KEY, JSON.stringify(c));

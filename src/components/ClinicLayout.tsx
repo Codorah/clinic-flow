@@ -6,6 +6,8 @@ import {
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { Link } from '../lib/router';
+import { useInstall } from '../lib/install';
+import { Download } from 'lucide-react';
 import { WifiOff } from 'lucide-react';
 
 export const WORKSTATION_LABELS: Record<string, string> = {
@@ -36,6 +38,7 @@ export const ClinicLayout: React.FC<{ children: React.ReactNode }> = ({ children
   const { role, activeWorkstation, user, clinic, logout, setWorkstation, openRecordsWithQuery } = useAuth();
   const [drawer, setDrawer] = useState(false);
   const [q, setQ] = useState('');
+  const install = useInstall();
   const [online, setOnline] = useState(navigator.onLine);
   useEffect(() => {
     const on = () => setOnline(true), off = () => setOnline(false);
@@ -137,10 +140,15 @@ export const ClinicLayout: React.FC<{ children: React.ReactNode }> = ({ children
             <Menu size={22} aria-hidden />
           </button>
           <h1 className="truncate text-lg font-bold tracking-tight text-slate-900">{WORKSTATION_LABELS[activeWorkstation || ''] ?? 'Session active'}</h1>
+          {!install.installed && (
+            <button onClick={install.openInstall} className={`inline-flex h-10 items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-sm font-semibold text-emerald-900 hover:bg-emerald-100 ${canSearch ? '' : 'ml-auto'}`} aria-label="Installer l'application">
+              <Download size={16} aria-hidden /> <span className="hidden sm:inline">Installer</span>
+            </button>
+          )}
           {canSearch && (
             <form
               role="search"
-              className="relative ml-auto hidden w-72 sm:block"
+              className="relative hidden w-72 sm:block"
               onSubmit={e => { e.preventDefault(); if (q.trim()) { openRecordsWithQuery(q.trim()); setQ(''); } }}
             >
               <label htmlFor="global-search" className="sr-only">Rechercher un patient</label>

@@ -1,12 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, ArrowRight, Printer, Copy, ShieldCheck, Check, Building2, UserRound, KeyRound, ClipboardCheck } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Download, Printer, Copy, ShieldCheck, Check, Building2, UserRound, KeyRound, ClipboardCheck } from 'lucide-react';
 import { Link, navigate, useDocumentTitle } from '../lib/router';
 import { useAuth, type Clinic, type WorkstationPin } from '../store/AuthContext';
 import { Logo } from '../components/Logo';
 import { Field, PasswordField, passwordValid, Btn } from '../components/ui/field';
 import { printArea } from '../lib/print';
 import { Photo } from '../components/Photo';
+import { useInstall } from '../lib/install';
 import { useToast } from '../lib/toast';
 
 const STEPS = [
@@ -22,6 +23,7 @@ export default function SignupPage() {
   useDocumentTitle('Créer ma clinique | ClinicFlow');
   const { register } = useAuth();
   const { notify } = useToast();
+  const install = useInstall();
   // Sur téléphone, un écran d'accueil « Commencer » précède les étapes (comme une application)
   const [intro, setIntro] = useState(() => window.matchMedia('(max-width: 1023px)').matches);
   const [step, setStep] = useState(0);
@@ -35,6 +37,8 @@ export default function SignupPage() {
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm(f => ({ ...f, [k]: e.target.value }));
 
   useEffect(() => { window.scrollTo({ top: 0 }); }, [step, intro]);
+  // Dès que la clinique est créée, on propose d'installer l'application (une seule fois par appareil)
+  useEffect(() => { if (result) { const t = setTimeout(install.offerOnce, 900); return () => clearTimeout(t); } }, [result]);
 
   const valid = [
     form.clinicName.trim().length >= 3,
@@ -85,6 +89,7 @@ export default function SignupPage() {
             <p className="mt-6 flex items-start gap-2 text-sm text-slate-600"><ShieldCheck size={16} className="mt-0.5 shrink-0 text-emerald-700" aria-hidden /> Connexion administrateur : {form.email}</p>
             <div className="no-print mt-8 flex flex-col gap-3 sm:flex-row">
               <Btn variant="secondary" size="lg" onClick={printArea}><Printer size={18} aria-hidden /> Imprimer la fiche</Btn>
+              {!install.installed && <Btn variant="secondary" size="lg" onClick={install.openInstall}><Download size={18} aria-hidden /> Installer l'application</Btn>}
               <Btn size="lg" className="flex-1" onClick={() => navigate('/app')}>Ouvrir mon tableau de bord <ArrowRight size={18} aria-hidden /></Btn>
             </div>
           </motion.section>

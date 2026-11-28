@@ -10,23 +10,63 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg'],
+      includeAssets: ['favicon.svg', 'icons/apple-touch-icon.png'],
       workbox: {
-        // Ne jamais servir l'API depuis le cache : les données médicales doivent toujours être à jour.
+        // Le « shell » de l'application est précaché : elle s'ouvre même sans Internet.
+        globPatterns: ['**/*.{js,css,html,svg,woff2,png}'],
+        globIgnores: ['**/screenshot-*.png'],
+        navigateFallback: '/index.html',
         navigateFallbackDenylist: [/^\/api\//],
-        globPatterns: ['**/*.{js,css,html,svg,woff2}'],
+        cleanupOutdatedCaches: true,
+        runtimeCaching: [
+          {
+            // Lecture hors connexion : les dernières données consultées restent visibles.
+            // Le cache est vidé à la déconnexion (voir AuthContext) pour ne rien laisser sur un appareil partagé.
+            urlPattern: ({ url, request }) => request.method === 'GET'
+              && /^\/api\/(patients|catalog|invoices|appointments|stats|clinic|treatments)/.test(url.pathname),
+            handler: 'NetworkFirst',
+            options: {
+              cacheName: 'cf-api-cache',
+              networkTimeoutSeconds: 4,
+              expiration: { maxEntries: 80, maxAgeSeconds: 60 * 60 * 24 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
+            urlPattern: ({ url }) => url.pathname.startsWith('/images/'),
+            handler: 'CacheFirst',
+            options: { cacheName: 'cf-images', expiration: { maxEntries: 40, maxAgeSeconds: 60 * 60 * 24 * 30 } },
+          },
+        ],
       },
       manifest: {
-        name: 'ClinicFlow',
+        id: '/app',
+        name: 'ClinicFlow : gestion de clinique',
         short_name: 'ClinicFlow',
-        description: 'Gestion de clinique multi-postes : de l\'accueil à la caisse.',
+        description: "Gérez votre clinique de l'accueil à la caisse : patients, consultations, pharmacie, caisse, hospitalisation.",
         lang: 'fr',
+        dir: 'ltr',
         start_url: '/app',
+        scope: '/',
         display: 'standalone',
-        background_color: '#f8faf9',
+        display_override: ['window-controls-overlay', 'standalone', 'minimal-ui'],
+        orientation: 'any',
+        background_color: '#f7faf8',
         theme_color: '#065f46',
+        categories: ['medical', 'business', 'productivity'],
         icons: [
-          { src: '/favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' },
+          { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          { src: '/favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+        ],
+        screenshots: [
+          { src: '/icons/screenshot-wide.png', sizes: '1280x720', type: 'image/png', form_factor: 'wide', label: "Tableau de bord d'administration" },
+          { src: '/icons/screenshot-narrow.png', sizes: '540x960', type: 'image/png', form_factor: 'narrow', label: 'ClinicFlow sur téléphone' },
+        ],
+        shortcuts: [
+          { name: 'Ouvrir mon poste', short_name: 'Poste', url: '/app', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
+          { name: 'Essayer la démo', short_name: 'Démo', url: '/demo', icons: [{ src: '/icons/icon-192.png', sizes: '192x192' }] },
         ],
       },
     }),

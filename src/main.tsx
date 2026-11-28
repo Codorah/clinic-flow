@@ -6,6 +6,7 @@ import App from './App.tsx';
 import './index.css';
 import { AuthProvider } from './store/AuthContext';
 import { ToastProvider } from './lib/toast';
+import { InstallProvider } from './lib/install';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -13,7 +14,9 @@ createRoot(document.getElementById('root')!).render(
     <MotionConfig reducedMotion="user">
       <ToastProvider>
         <AuthProvider>
-          <App />
+          <InstallProvider>
+            <App />
+          </InstallProvider>
         </AuthProvider>
       </ToastProvider>
     </MotionConfig>
