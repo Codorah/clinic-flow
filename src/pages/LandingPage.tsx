@@ -115,6 +115,7 @@ export default function LandingPage() {
           </div>
         </section>
 
+        <IntroVideoBlock />
         <JourneyTour />
         <FeatureBento />
         <DailyLife />
@@ -202,6 +203,21 @@ function DailyLife() {
           </motion.li>
         ))}
       </ul>
+    </section>
+  );
+}
+
+function IntroVideoBlock() {
+  return (
+    <section aria-labelledby="video-titre" className="mx-auto max-w-5xl px-4 py-16 sm:px-6 lg:py-24">
+      <h2 id="video-titre" className="max-w-[24ch] text-3xl font-bold tracking-tight sm:text-4xl">ClinicFlow en 25 secondes.</h2>
+      <p className="mt-4 max-w-[58ch] text-lg text-slate-700">Un patient traverse la clinique, de l'accueil à la caisse. Voyez ce que chaque poste affiche.</p>
+      <div className="mt-8 overflow-hidden rounded-3xl bg-emerald-950 shadow-xl shadow-emerald-900/10 ring-1 ring-slate-200">
+        <video controls playsInline preload="none" poster="/video/intro-poster.jpg" className="aspect-video w-full" aria-label="Présentation de ClinicFlow en 25 secondes">
+          <source src="/video/clinicflow-intro.mp4" type="video/mp4" />
+          Votre navigateur ne lit pas cette vidéo.
+        </video>
+      </div>
     </section>
   );
 }
